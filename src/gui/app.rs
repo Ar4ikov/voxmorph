@@ -180,12 +180,17 @@ impl App {
         };
         app.refresh_devices(&mut cfg);
         app.cfg = cfg;
+        // AI voice model remembered from last time (loads in the background)
+        app.restore_ai_model();
         // Restore the last typed melody.
         if let Ok(m) = Melody::parse_text(&app.cfg.melody_text) {
             app.melody_info = melody_summary(&m);
             app.shared.melody.store(Some(Arc::new(m)));
         }
         if let Some(s) = shot {
+            if s.tab.eq_ignore_ascii_case("lab") {
+                app.lab.show_demo_embedded(); // Training Lab drawn over the main window
+            }
             app.tab = Tab::parse(&s.tab);
             app.prepare_screenshot();
             app.shot = Some(ShotState {
@@ -720,7 +725,7 @@ impl App {
             caption(ui, "OUT");
             level_bar(ui, self.out_level, self.out_hold, egui::vec2(150.0, 14.0), "Level sent to the output device.");
             ui.add_space(14.0);
-            let lat = Engine::latency_samples(&self.effective_settings()) as f32 / 48.0;
+            let lat = Engine::latency_for(&self.effective_settings(), &self.shared) as f32 / 48.0;
             ui.label(RichText::new(format!("Latency ~{lat:.0} ms")).size(13.0)).on_hover_text("Delay added by the voice processing for the current mode. Your sound card's own buffers add a few milliseconds on top.");
             ui.add_space(8.0);
             let cpu = self.cpu * 100.0;
@@ -837,6 +842,7 @@ impl eframe::App for App {
         self.handle_keyboard(&ctx);
         // Training Lab lives in its own window (crate::gui::lab)
         self.lab.show(&ctx);
+        self.poll_ai(&ctx);
         if let Some(path) = self.lab.take_model_to_load() {
             self.load_ai_model(path);
         }

@@ -86,6 +86,8 @@ pub struct Shared {
     seek: AtomicI64,
     position: AtomicU64,
     pub meters: Meters,
+    /// AI voice: active model (hot-swappable), latency and inference statistics.
+    pub ai: Arc<crate::ai::AiShared>,
 }
 
 impl Shared {
@@ -101,6 +103,7 @@ impl Shared {
             seek: AtomicI64::new(-1),
             position: AtomicU64::new(0),
             meters: Meters::new(),
+            ai: Arc::new(crate::ai::AiShared::new()),
         })
     }
 
@@ -158,6 +161,7 @@ pub struct Engine {
     vocoder: ChannelVocoder,
     synth: Synth,
     fx: [FxChain; 2],
+    ai: crate::ai::AiStage,
     noise: Noise,
     pos: u64,
     in_gain: Smooth,
@@ -188,6 +192,7 @@ fn highest_note(set: NoteSet) -> Option<u8> {
 
 impl Engine {
     pub fn new(shared: Arc<Shared>) -> Self {
+        let ai = crate::ai::AiStage::new(shared.ai.clone());
         Self {
             shared,
             gate: NoiseGate::new(),
@@ -195,6 +200,7 @@ impl Engine {
             vocoder: ChannelVocoder::new(),
             synth: Synth::new(),
             fx: [FxChain::new(), FxChain::new()],
+            ai,
             noise: Noise::new(0x1234_5678),
             pos: 0,
             in_gain: Smooth::new(1.0),
@@ -227,8 +233,17 @@ impl Engine {
         match settings.mode {
             Mode::Voice | Mode::Vocaloid => LATENCY,
             Mode::Vocoder => 0,
-            // filled in by the AI runtime (model block + worker hop); see crate::ai
+            // depends on the loaded model: use `latency_for`
             Mode::Ai => 0,
+        }
+    }
+
+    /// Processing delay of the current mode in samples, including the loaded AI model
+    /// (model block + worker buffering + the network's own delay) in AI mode.
+    pub fn latency_for(settings: &Settings, shared: &Shared) -> usize {
+        match settings.mode {
+            Mode::Ai => shared.ai.latency_samples(),
+            _ => Self::latency_samples(settings),
         }
     }
 
@@ -292,13 +307,18 @@ impl Engine {
         let keys = self.shared.held_notes();
         let mut target_report = -1.0f32;
 
+        if s.mode != Mode::Ai {
+            self.ai.deactivate();
+        }
         match s.mode {
             Mode::Ai => {
-                // placeholder until crate::ai is wired in: pass the voice through
-                for k in 0..n {
-                    self.mix[0][k] = self.x[k];
-                    self.mix[1][k] = self.x[k];
+                // neural voice conversion runs on a worker thread (crate::ai); this only moves
+                // samples through lock-free rings
+                let (m0, m1) = self.mix.split_at_mut(1);
+                if self.ai.process(&self.x[..n], &mut m0[0][..n], &s.ai) {
+                    self.shared.meters.xruns.fetch_add(1, Ordering::Relaxed);
                 }
+                m1[0][..n].copy_from_slice(&m0[0][..n]);
             }
             Mode::Voice => {
                 let v = &s.voice;
@@ -622,9 +642,14 @@ pub fn render_offline(job: &OfflineJob, mut progress: impl FnMut(f32)) -> Vec<[f
     shared.track.store(job.track.clone());
     shared.melody.store(job.melody.clone());
     shared.playing.store(true, Ordering::Relaxed);
+    if job.settings.mode == Mode::Ai {
+        // the model chosen in the app; deterministic offline streaming
+        shared.ai.set_model(crate::ai::export_model());
+        shared.ai.set_offline(true);
+    }
+    let delay = Engine::latency_for(&job.settings, &shared);
     let mut engine = Engine::new(shared);
 
-    let delay = Engine::latency_samples(&job.settings);
     let mut voice = job.voice.mono();
     let tail = (job.tail_seconds.max(0.0) * FS) as usize;
     voice.extend(std::iter::repeat_n(0.0, delay + tail));

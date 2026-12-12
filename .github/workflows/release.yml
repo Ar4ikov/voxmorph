@@ -35,7 +35,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cargo build --release --features directml
+          else
+            cargo build --release
+          fi
 
       - name: Package
         shell: bash
@@ -43,10 +49,12 @@ jobs:
           mkdir -p dist/voxmorph
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/voxmorph.exe target/release/voxmorph-cli.exe dist/voxmorph/
+            cp target/release/DirectML.dll dist/voxmorph/ 2>/dev/null || true
           else
             cp target/release/voxmorph target/release/voxmorph-cli dist/voxmorph/
           fi
           cp README.md LICENSE-MIT LICENSE-APACHE dist/voxmorph/
+          cp -r training dist/voxmorph/training
           cd dist
           if [ "${{ matrix.ext }}" = "zip" ]; then
             7z a "voxmorph-${{ matrix.name }}.zip" voxmorph

@@ -27,6 +27,7 @@ path = "src/bin/cli.rs"
 [dependencies]
 cpal = "0.18"
 eframe = "0.38"
+egui_plot = "0.39"
 arc-swap = "1"
 rtrb = "0.4"
 hound = "3.5"
@@ -38,6 +39,8 @@ rfd = "0.15"
 rustfft = "6"
 image = { version = "0.25", default-features = false, features = ["png"] }
 symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "mkv", "adpcm"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls", "api-22"], optional = true }
+zip = { version = "9.7.3", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 
@@ -49,3 +52,12 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[features]
+default = ["ai"]
+# Neural voice conversion (.vxm models) with ONNX Runtime. Without it, `.vxm` metadata can still
+# be read but models cannot run.
+ai = ["dep:ort"]
+# GPU execution providers (tried first, CPU is always the fallback).
+directml = ["ai", "ort/directml"]
+cuda = ["ai", "ort/cuda"]

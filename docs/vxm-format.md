@@ -42,7 +42,8 @@ Outputs:
   "author": "you",
   "license": "CC-BY-4.0",
   "architecture": "llvc-like",
-  "sample_rate": 16000,
+  "sample_rate": 48000,
+  "precision": "fp32",
   "block": 256,
   "latency_samples": 416,
   "pitch_input": false,
@@ -56,4 +57,12 @@ Outputs:
 
 * `latency_samples` - algorithmic delay of the network itself at `sample_rate` (lookahead +
   internal delay). VoxMorph adds one block of buffering on top and reports the total.
+* `sample_rate` - any rate; VoxMorph resamples from/to its 48 kHz engine. Supported by the
+  training scripts: 16000, 24000, 44100, 48000 (higher = more air, more compute).
+* `precision` - weight precision inside `model.onnx`: `fp32`, `fp16`, `bf16`, `int8`
+  (QDQ / dynamic quantisation) or `int4` (weight-only `MatMulNBits`, only for MatMul-heavy
+  models). Graph inputs/outputs are always fp32 (casts live inside the graph). One `.vxm`
+  holds one precision; exporters can emit several files (`voice.fp16.vxm`, `voice.int8.vxm`).
+  fp8 / fp4 are not offered: ONNX Runtime has no general kernels for them and RTX 20/30-series
+  GPUs have no fp8/fp4 hardware.
 * `states` - may be empty for stateless models (then the model must be causal within a block).
