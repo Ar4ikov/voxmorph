@@ -59,11 +59,12 @@ fn drift_control_bounded_no_xruns() {
         [(44100.0, 200.0), (44100.0, -200.0), (48000.0, 200.0), (48000.0, -200.0), (44100.0, 0.0)]
     {
         let target = (rate * INPUT_TARGET_SECS) as usize;
-        let (min, max, xr, rel) = sim(rate, ppm, 60.0, INPUT_TARGET_SECS);
+        // 10 minutes: the dead band lets the fill wander, but it must stay bounded
+        let (min, max, xr, rel) = sim(rate, ppm, 600.0, INPUT_TARGET_SECS);
         eprintln!("rate {rate} ppm {ppm}: fill {min}..{max} (target {target}) xruns {xr} mean {rel:.2}");
         assert_eq!(xr, 0, "xruns at {rate} {ppm}");
         assert!(min * 2 > target && max < target * 2 + 600, "fill {min}..{max} target {target}");
-        assert!((rel - 1.0).abs() < 0.2);
+        assert!((rel - 1.0).abs() < 0.5, "mean fill {rel}");
     }
 }
 

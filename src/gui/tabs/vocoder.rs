@@ -17,16 +17,44 @@ impl App {
                 hint(
                     ui,
                     match self.settings.vocoder.carrier {
+                        Carrier::TrackChords => "Just load a song: a synth plays the song's chords in sync and your voice sings them over the track.",
                         Carrier::Synth => "Hold keys (or enable the drone) and talk: the synth speaks your words.",
-                        Carrier::Track => "Load a song below and press play: the track speaks with your words.",
+                        Carrier::Track => "The song itself speaks with your words (works best with sustained, melodic music).",
                         Carrier::Noise => "White noise shaped by your mouth: whispers and breath effects.",
                     },
                 );
             });
         });
+        if let Some(h) = self.shared.harmony.load_full() {
+            if self.shared.track.load().is_some() {
+                card(ui, "Detected in the track", |ui| {
+                    ui.horizontal(|ui| {
+                        caption(ui, "Key");
+                        ui.label(egui::RichText::new(h.key_name()).strong().color(ACCENT));
+                        ui.add_space(16.0);
+                        caption(ui, "Chord now");
+                        let now = h.chord_at(self.shared.position_seconds());
+                        ui.label(
+                            egui::RichText::new(
+                                now.map(|c| crate::harmony::Harmony::chord_name(&c))
+                                    .unwrap_or_else(|| "-".into()),
+                            )
+                            .strong()
+                            .size(18.0),
+                        );
+                        ui.add_space(16.0);
+                        hint(
+                            ui,
+                            &format!(
+                                "{} chords found. Auto-Tune key was set to this key too.",
+                                h.chords.len()
+                            ),
+                        );
+                    });
+                });
+            }
+        }
         ui.add_space(8.0);
-        let ctx = ui.ctx().clone();
-        let _ = ctx;
         ui.columns(2, |cols| {
             self.transport_card(&mut cols[0], "Track player", true);
             card(&mut cols[1], "Vocoder", |ui| {

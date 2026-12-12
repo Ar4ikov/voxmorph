@@ -63,8 +63,48 @@ impl App {
             });
             ui.add_space(4.0);
             if ready {
-                ui.label("VoxMorph sends your processed voice to the virtual cable. In Discord, OBS, Zoom, Teams, games and recorders, choose the matching cable *input* device as your microphone (on Windows with VB-CABLE that is \"CABLE Output\") and leave VoxMorph running.");
-                ui.label("Do not select the cable as your speakers in those apps, or you will hear / send a loop.");
+                ui.label(RichText::new("How it works:  your mic  ->  VoxMorph  ->  CABLE Input  =>  CABLE Output  ->  Discord / OBS / Zoom / games").strong());
+                ui.label("A virtual cable is a pipe: VoxMorph plays INTO \"CABLE Input\", and other programs record FROM its other end, \"CABLE Output\". So it is correct that other apps only show \"CABLE Output\" - that IS your VoxMorph voice. Select \"CABLE Output\" as the microphone there.");
+                match self.output_is_cable() {
+                    Some(name) if !name.to_lowercase().contains("16ch") => {
+                        let live = self.running.is_some();
+                        ui.horizontal(|ui| {
+                            status_dot(ui, if live { GOOD } else { WARN });
+                            ui.label(if live {
+                                format!("Sending your voice to \"{name}\" - apps hear it as \"CABLE Output\".")
+                            } else {
+                                format!("Output is \"{name}\". Press Start, then pick \"CABLE Output\" as microphone in your app.")
+                            });
+                        });
+                    }
+                    _ => {
+                        let best = self.best_cable().map(|d| (d.id.clone(), d.name.clone()));
+                        if let Some((id, name)) = best {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("VoxMorph is not sending to the plain cable yet.").color(WARN));
+                                if ui.button(format!("Use \"{name}\" as output")).clicked() {
+                                    self.cfg.output_id = Some(id);
+                                    self.cfg_dirty = true;
+                                    self.restart_if_running();
+                                }
+                            });
+                        }
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let mut tone = self.shared.test_tone.load(std::sync::atomic::Ordering::Relaxed);
+                    if toggle(ui, &mut tone, "Send test tone", "Replaces your voice with a steady beep so you can check in Discord / OBS (Settings > Voice > Mic test) that VoxMorph arrives. The beep must sound perfectly steady; if it pulses, turn off Automatic Gain Control and Echo Cancellation in that app.") {
+                        self.shared.test_tone.store(tone, std::sync::atomic::Ordering::Relaxed);
+                        if tone && !self.want_running {
+                            self.start_audio(true);
+                        }
+                    }
+                });
+                egui::CollapsingHeader::new("Voice 'pumps' or fades in waves in Discord?").default_open(false).show(ui, |ui| {
+                    ui.label("In Discord: Settings > Voice & Video > turn OFF Echo Cancellation, Noise Suppression (None), Automatic Gain Control and 'Advanced Voice Activity'; set Input Sensitivity manually or use Push-to-Talk. Discord's processing is made for raw microphones and fights an already processed voice.");
+                    ui.label("Use the plain \"CABLE Input\" as VoxMorph output, not \"CABLE In 16ch\". In Windows sound settings set CABLE Input and CABLE Output to the same format (2 ch, 48000 Hz).");
+                });
+                ui.label("Never pick the cable as speakers / output in those apps, or you will hear a loop.");
             } else {
                 ui.label("Other apps can only hear your processed voice through a virtual audio cable (a fake microphone). It is free and takes a minute to set up:");
                 ui.horizontal(|ui| {

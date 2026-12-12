@@ -56,11 +56,16 @@ impl DriftControl {
         self.target = target;
     }
 
-    /// `fill` = frames currently buffered. Returns a multiplier close to 1.0.
+    /// `fill` = frames currently buffered. Returns a multiplier close to 1.0. Inside a dead
+    /// band of +-20 % around the target the ratio stays exactly 1.0, so a healthy stream never
+    /// wobbles in pitch; outside it the correction grows gently (max +-0.3 %).
     #[inline]
     pub fn correction(&mut self, fill: f64) -> f64 {
-        self.smoothed += (fill - self.smoothed) * 0.002;
-        let err = (self.smoothed - self.target) / (self.rate * 0.75);
-        1.0 + err.clamp(-0.004, 0.004)
+        self.smoothed += (fill - self.smoothed) * 0.004;
+        let dev = self.smoothed - self.target;
+        let band = self.target * 0.2;
+        let excess = if dev.abs() <= band { 0.0 } else { dev - band * dev.signum() };
+        let err = excess / (self.rate * 4.0);
+        1.0 + err.clamp(-0.003, 0.003)
     }
 }

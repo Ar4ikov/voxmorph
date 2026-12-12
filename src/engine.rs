@@ -16,6 +16,7 @@ use crate::dsp::psola::{LATENCY, PitchMap, PitchShifter, ShiftCtrl};
 use crate::dsp::synth::{NoteSet, Synth, expand_chord, noise_block};
 use crate::dsp::util::{Noise, Smooth, db_to_lin, midi_to_hz, sanitize, semi_to_ratio, tc_coeff};
 use crate::dsp::vocoder::ChannelVocoder;
+use crate::harmony::Harmony;
 use crate::melody::Melody;
 use crate::params::{Carrier, Mode, Settings};
 
@@ -76,8 +77,12 @@ pub struct Shared {
     pub settings: ArcSwap<Settings>,
     pub track: ArcSwapOption<Clip>,
     pub melody: ArcSwapOption<Melody>,
+    /// Key and chords of the loaded track (filled by background analysis).
+    pub harmony: ArcSwapOption<Harmony>,
     keys: [AtomicU64; 2],
     pub playing: AtomicBool,
+    /// Replace the output with a steady 440 Hz tone (to check that other apps hear VoxMorph).
+    pub test_tone: AtomicBool,
     seek: AtomicI64,
     position: AtomicU64,
     pub meters: Meters,
@@ -89,8 +94,10 @@ impl Shared {
             settings: ArcSwap::from_pointee(settings),
             track: ArcSwapOption::empty(),
             melody: ArcSwapOption::empty(),
+            harmony: ArcSwapOption::empty(),
             keys: [AtomicU64::new(0), AtomicU64::new(0)],
             playing: AtomicBool::new(false),
+            test_tone: AtomicBool::new(false),
             seek: AtomicI64::new(-1),
             position: AtomicU64::new(0),
             meters: Meters::new(),
@@ -172,6 +179,7 @@ pub struct Engine {
     mix: [[f32; BLOCK]; 2],
     fxo: [[f32; BLOCK]; 2],
     cpu: f32,
+    tone_phase: f32,
 }
 
 fn highest_note(set: NoteSet) -> Option<u8> {
@@ -206,6 +214,7 @@ impl Engine {
             mix: [[0.0; BLOCK]; 2],
             fxo: [[0.0; BLOCK]; 2],
             cpu: 0.0,
+            tone_phase: 0.0,
         }
     }
 
@@ -334,6 +343,25 @@ impl Engine {
                         let notes = expand_chord(base, v.synth.chord.intervals(), v.synth.octave);
                         let (c0, c1) = self.car.split_at_mut(1);
                         self.synth.render(notes, lead, &v.synth, 0.0, &mut c0[0][..n], &mut c1[0][..n]);
+                    }
+                    Carrier::TrackChords => {
+                        // the synth plays whatever chord the track is on right now
+                        let harmony = self.shared.harmony.load();
+                        let mut notes: NoteSet = 0;
+                        if keys != 0 {
+                            notes = expand_chord(keys, v.synth.chord.intervals(), v.synth.octave);
+                        } else if playing {
+                            if let Some(c) = harmony.as_ref().and_then(|h| h.chord_at(t_secs)) {
+                                for n in Harmony::chord_notes(&c) {
+                                    let n = n as i32 + 12 * v.synth.octave;
+                                    if (0..128).contains(&n) {
+                                        notes |= 1u128 << n;
+                                    }
+                                }
+                            }
+                        }
+                        let (c0, c1) = self.car.split_at_mut(1);
+                        self.synth.render(notes, None, &v.synth, 0.0, &mut c0[0][..n], &mut c1[0][..n]);
                     }
                     Carrier::Track => {
                         fill_from_track(&mut self.car, track.as_deref(), self.pos, playing, s.loop_track, n);
@@ -502,6 +530,18 @@ impl Engine {
             peak_out = peak_out.max(l.abs()).max(r.abs());
             out_l[k] = l;
             out_r[k] = r;
+        }
+        if self.shared.test_tone.load(Ordering::Relaxed) {
+            for k in 0..n {
+                self.tone_phase += 440.0 / FS;
+                if self.tone_phase >= 1.0 {
+                    self.tone_phase -= 1.0;
+                }
+                let v = 0.25 * (self.tone_phase * std::f32::consts::TAU).sin();
+                out_l[k] = v;
+                out_r[k] = v;
+            }
+            peak_out = 0.25;
         }
         if clipped {
             self.shared.meters.clips.fetch_add(1, Ordering::Relaxed);

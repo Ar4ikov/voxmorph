@@ -280,6 +280,11 @@ dual licensed as above, without any additional terms or conditions.
 
 ---
 
+
+### Troubleshooting: the voice "pumps" or fades in waves in Discord
+
+Turn off Discord's own processing (Settings > Voice & Video): Echo Cancellation, Noise Suppression = None, Automatic Gain Control, Advanced Voice Activity; set the input sensitivity manually or use Push-to-Talk. Use the plain **CABLE Input** as VoxMorph's output (not "CABLE In 16ch"). The *Send test tone* switch in Setup lets you confirm in Discord's mic test that the signal arrives perfectly steady.
+
 <a id="русский"></a>
 
 <div align="center">
@@ -514,3 +519,8 @@ cargo test --release
 Лицензия: на выбор [Apache License 2.0](LICENSE-APACHE) или [MIT](LICENSE-MIT).
 
 <p align="center"><a href="#voxmorph-is-a-free-open-source-real-time-voice-changer-written-in-rust-pitch-and-formants-are-shifted-independently">Back to English</a></p>
+
+
+### Голос «качает» или затухает волнами в Discord
+
+Отключите обработку в самом Discord (Настройки → Голос и видео): эхоподавление, шумоподавление (Нет), автоматическую регулировку усиления и расширенную активацию по голосу; чувствительность выставьте вручную или используйте режим рации. Выходом VoxMorph выбирайте обычный **CABLE Input**, а не «CABLE In 16ch». Переключатель *Send test tone* на вкладке Setup позволяет проверить в тесте микрофона Discord, что сигнал приходит ровным.

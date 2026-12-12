@@ -15,6 +15,7 @@ pub mod params;
 pub const ENGINE_RATE: u32 = 48_000;
 pub mod engine;
 pub mod gui;
+pub mod harmony;
 pub mod io;
 pub mod presets;
 pub mod resample;

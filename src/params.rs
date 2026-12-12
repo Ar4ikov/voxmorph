@@ -91,18 +91,22 @@ pub enum Carrier {
     /// Built-in synthesiser (keys / melody / drone chord).
     #[default]
     Synth,
-    /// The loaded audio track (any mp3 / wav / flac / ogg / m4a ...).
+    /// Built-in synth automatically playing the chords detected in the loaded track,
+    /// in sync with it - the voice "sings" in the song's harmony.
+    TrackChords,
+    /// The loaded audio track itself (any mp3 / wav / flac / ogg / m4a ...).
     Track,
     /// White noise - whispering / ghost voices.
     Noise,
 }
 
 impl Carrier {
-    pub const ALL: [Carrier; 3] = [Carrier::Synth, Carrier::Track, Carrier::Noise];
+    pub const ALL: [Carrier; 4] = [Carrier::TrackChords, Carrier::Track, Carrier::Synth, Carrier::Noise];
     pub fn label(self) -> &'static str {
         match self {
             Carrier::Synth => "Synth",
-            Carrier::Track => "Loaded track",
+            Carrier::TrackChords => "Track chords (auto)",
+            Carrier::Track => "Raw track",
             Carrier::Noise => "Noise (whisper)",
         }
     }

@@ -14,7 +14,7 @@ use crate::audio_file::{Clip, load_clip};
 use crate::engine::{Engine, Shared};
 use crate::io::{self, DeviceInfo, IoConfig, Running};
 use crate::melody::Melody;
-use crate::params::{Mode, Settings};
+use crate::params::{Carrier, Mode, Scale, Settings};
 use crate::presets::{self, AppConfig, Preset};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,7 +61,7 @@ struct ShotState {
 }
 
 pub enum Msg {
-    Track(Result<(Clip, Vec<f32>), String>),
+    Track(Result<(Clip, Vec<f32>, crate::harmony::Harmony), String>),
     Melody(Result<Melody, String>),
     ExportVoice(Result<Clip, String>),
     ExportDone(Result<String, String>),
@@ -88,7 +88,7 @@ pub struct App {
     pub cfg: AppConfig,
     persist: bool,
     last_save: Instant,
-    cfg_dirty: bool,
+    pub cfg_dirty: bool,
     pub tab: Tab,
 
     pub inputs: Vec<DeviceInfo>,
@@ -221,8 +221,33 @@ impl App {
         // config file yet) a virtual cable is preselected so other apps can hear VoxMorph.
         let first_run = crate::presets::config_file().is_some_and(|p| !p.exists());
         if first_run && cfg.output_id.is_none() {
-            cfg.output_id = self.outputs.iter().find(|d| d.virtual_cable).map(|d| d.id.clone());
+            cfg.output_id = self.best_cable().map(|d| d.id.clone());
         }
+    }
+
+    /// The best virtual-cable output: plain stereo "CABLE Input" beats "CABLE In 16ch" and others.
+    pub fn best_cable(&self) -> Option<&io::DeviceInfo> {
+        let score = |d: &io::DeviceInfo| {
+            let n = d.name.to_lowercase();
+            let mut s = 0;
+            if n.contains("cable input") {
+                s += 10;
+            }
+            if n.contains("16ch") || n.contains("16 ch") {
+                s -= 5;
+            }
+            if n.contains("cable") || n.contains("voicemeeter") || n.contains("blackhole") {
+                s += 3;
+            }
+            s
+        };
+        self.outputs.iter().filter(|d| d.virtual_cable).max_by_key(|d| score(d))
+    }
+
+    /// Name of the currently selected output, if it is a virtual cable.
+    pub fn output_is_cable(&self) -> Option<String> {
+        let id = self.cfg.output_id.as_ref()?;
+        self.outputs.iter().find(|d| &d.id == id && d.virtual_cable).map(|d| d.name.clone())
     }
 
     pub fn has_virtual_cable(&self) -> bool {
@@ -324,7 +349,9 @@ impl App {
                 .unwrap_or_else(|_| Err("decoder crashed on this file".into()))
                 .map(|c| {
                     let peaks = c.peaks(1200);
-                    (c, peaks)
+                    let harmony =
+                        std::panic::catch_unwind(|| crate::harmony::analyze(&c.mono())).unwrap_or_default();
+                    (c, peaks, harmony)
                 });
             let _ = tx.send(Msg::Track(r));
             ctx.request_repaint();
@@ -405,13 +432,41 @@ impl App {
                 Msg::Track(r) => {
                     self.track_loading = false;
                     match r {
-                        Ok((clip, peaks)) => {
+                        Ok((clip, peaks, harmony)) => {
                             let name = clip.name.clone();
                             self.track_peaks = peaks;
-                            self.shared.playing.store(false, Ordering::Relaxed);
                             self.shared.seek_seconds(0.0);
                             self.shared.track.store(Some(Arc::new(clip)));
-                            self.info(format!("Loaded track: {name}"));
+                            // "Load a track and go": vocoder follows the song automatically.
+                            let key = harmony.key_name();
+                            let chords = harmony.chords.len();
+                            if !harmony.chords.is_empty() {
+                                self.settings.voice.key = harmony.key;
+                                self.settings.voice.scale =
+                                    if harmony.minor { Scale::Minor } else { Scale::Major };
+                            }
+                            self.shared.harmony.store(Some(Arc::new(harmony)));
+                            if self.settings.mode != Mode::Vocaloid {
+                                self.settings.mode = Mode::Vocoder;
+                                self.settings.vocoder.carrier =
+                                    if chords > 0 { Carrier::TrackChords } else { Carrier::Track };
+                                self.tab = Tab::Vocoder;
+                            }
+                            if self.settings.track_level < 0.05 {
+                                self.settings.track_level = 0.6;
+                            }
+                            self.settings.loop_track = true;
+                            if !self.want_running {
+                                self.start_audio(true);
+                            }
+                            self.shared.playing.store(true, Ordering::Relaxed);
+                            if chords > 0 {
+                                self.info(format!(
+                                    "{name}: key {key}, {chords} chords. The vocoder plays along - just talk!"
+                                ));
+                            } else {
+                                self.info(format!("{name}: no clear chords found, using the raw track as carrier. Just talk!"));
+                            }
                         }
                         Err(e) => self.err(format!("Could not load track: {e}")),
                     }
