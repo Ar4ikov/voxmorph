@@ -1,0 +1,51 @@
+[package]
+name = "voxmorph"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Real-time voice changer with vocoder, vocaloid-style singing and auto-tune. Works with any app through a virtual audio cable."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Ar4ikov/voxmorph"
+homepage = "https://github.com/Ar4ikov/voxmorph"
+readme = "README.md"
+keywords = ["voice-changer", "vocoder", "autotune", "audio", "dsp"]
+categories = ["multimedia::audio", "gui"]
+default-run = "voxmorph"
+
+[lib]
+name = "voxmorph"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voxmorph"
+path = "src/main.rs"
+
+[[bin]]
+name = "voxmorph-cli"
+path = "src/bin/cli.rs"
+
+[dependencies]
+cpal = "0.18"
+eframe = "0.38"
+arc-swap = "1"
+rtrb = "0.4"
+hound = "3.5"
+midly = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "mkv", "adpcm"] }
+
+[dev-dependencies]
+rustfft = "6"
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
