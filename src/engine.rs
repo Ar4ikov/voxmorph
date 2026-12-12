@@ -156,6 +156,8 @@ pub struct Engine {
     in_gain: Smooth,
     out_gain: Smooth,
     voice_gain: Smooth,
+    synth_gain: Smooth,
+    synth_tail: u32,
     // vocaloid state
     singer_midi: f32,
     note_id: i64,
@@ -190,6 +192,8 @@ impl Engine {
             in_gain: Smooth::new(1.0),
             out_gain: Smooth::new(1.0),
             voice_gain: Smooth::new(1.0),
+            synth_gain: Smooth::new(0.0),
+            synth_tail: 0,
             singer_midi: f32::NAN,
             note_id: -1,
             note_age_ms: 0.0,
@@ -246,7 +250,7 @@ impl Engine {
         if seek >= 0 {
             self.pos = seek as u64;
         }
-        let playing = self.shared.playing.load(Ordering::Relaxed);
+        let mut playing = self.shared.playing.load(Ordering::Relaxed);
         let track_len = track.as_ref().map(|t| t.frames.len()).unwrap_or(0);
         let loop_len = if track_len > 0 {
             track_len
@@ -257,6 +261,7 @@ impl Engine {
             self.pos = if s.loop_track { self.pos % loop_len as u64 } else { 0 };
             if !s.loop_track {
                 self.shared.playing.store(false, Ordering::Relaxed);
+                playing = false;
             }
         }
         let t_secs = self.pos as f32 / FS;
@@ -312,9 +317,10 @@ impl Engine {
                     Carrier::Synth => {
                         let melody_active = playing && melody.as_ref().is_some_and(|m| !m.is_empty());
                         let lead = if melody_active && keys == 0 {
-                            melody.as_ref().and_then(|m| m.note_at(t_secs)).map(|(_, n)| {
-                                midi_to_hz(n + 12.0 * v.synth.octave as f32)
-                            })
+                            melody
+                                .as_ref()
+                                .and_then(|m| m.note_at(t_secs))
+                                .map(|(_, n)| midi_to_hz(n + 12.0 * v.synth.octave as f32))
                         } else {
                             None
                         };
@@ -358,7 +364,10 @@ impl Engine {
                     (Some(k as f32), 1_000_000 + k as i64)
                 } else if playing {
                     match melody.as_ref().and_then(|m| m.note_at(t_secs)) {
-                        Some((idx, midi)) => (Some(midi), idx as i64),
+                        Some((idx, midi)) => {
+                            let laps = if loop_len > 0 { self.pos / loop_len as u64 } else { 0 };
+                            (Some(midi), idx as i64 + laps as i64 * 100_000)
+                        }
                         None => (None, -1),
                     }
                 } else {
@@ -370,7 +379,7 @@ impl Engine {
                 } else {
                     self.note_age_ms += dt_ms;
                 }
-                let resting = target.is_none() && playing; // melody rest: stay silent
+                let resting = target.is_none() && playing && melody.as_ref().is_some_and(|m| !m.is_empty()); // melody rest: stay silent
                 let singing = target.is_some();
 
                 // vibrato
@@ -383,7 +392,11 @@ impl Engine {
                 let f0 = self.shifter.f0();
                 if f0 > 0.0 {
                     let m = crate::dsp::util::hz_to_midi(f0);
-                    self.singer_midi = if self.singer_midi.is_nan() { m } else { self.singer_midi + (m - self.singer_midi) * 0.08 };
+                    self.singer_midi = if self.singer_midi.is_nan() {
+                        m
+                    } else {
+                        self.singer_midi + (m - self.singer_midi) * 0.08
+                    };
                 }
 
                 let mut ctrl = ShiftCtrl {
@@ -399,8 +412,10 @@ impl Engine {
                     if v.follow_octave && !self.singer_midi.is_nan() {
                         voice_note += 12.0 * ((self.singer_midi - base) / 12.0).round();
                     }
-                    ctrl.map = PitchMap::Fixed(midi_to_hz(voice_note + vib_cents / 100.0).clamp(50.0, 1100.0));
-                    lead_hz = Some(midi_to_hz(base + vib_cents / 100.0 + 12.0 * s.vocoder.synth.octave as f32));
+                    ctrl.map =
+                        PitchMap::Fixed(midi_to_hz(voice_note + vib_cents / 100.0).clamp(50.0, 1100.0));
+                    lead_hz =
+                        Some(midi_to_hz(base + vib_cents / 100.0 + 12.0 * s.vocoder.synth.octave as f32));
                     target_report = voice_note;
                 }
 
@@ -414,12 +429,24 @@ impl Engine {
                     self.mix[1][k] = y;
                 }
 
-                if v.synth_level > 0.001 || self.synth_has_tail() {
+                if v.synth_level > 0.001 {
+                    self.synth_tail = 60;
+                } else {
+                    self.synth_tail = self.synth_tail.saturating_sub(1);
+                }
+                if self.synth_tail > 0 {
                     let (c0, c1) = self.car.split_at_mut(1);
-                    self.synth.render(0, if singing { lead_hz } else { None }, &s.vocoder.synth, 0.03, &mut c0[0][..n], &mut c1[0][..n]);
+                    self.synth.render(
+                        0,
+                        if singing { lead_hz } else { None },
+                        &s.vocoder.synth,
+                        0.03,
+                        &mut c0[0][..n],
+                        &mut c1[0][..n],
+                    );
                     let (v0, v1) = self.voc.split_at_mut(1);
                     self.vocoder.process(
-                        &self.x[..n],
+                        &self.dry[..n],
                         &self.car[0][..n],
                         &self.car[1][..n],
                         &mut v0[0][..n],
@@ -427,8 +454,9 @@ impl Engine {
                         &s.vocoder,
                     );
                     for k in 0..n {
-                        self.mix[0][k] += self.voc[0][k] * v.synth_level;
-                        self.mix[1][k] += self.voc[1][k] * v.synth_level;
+                        let g = self.synth_gain.step(v.synth_level, vcoef);
+                        self.mix[0][k] += self.voc[0][k] * g;
+                        self.mix[1][k] += self.voc[1][k] * g;
                     }
                 }
             }
@@ -440,7 +468,13 @@ impl Engine {
         self.fx[1].process_mono(&mut m1[0][..n], &s.fx);
         {
             let (f0b, f1b) = self.fxo.split_at_mut(1);
-            self.fx[0].process_stereo(&self.mix[0][..n], &self.mix[1][..n], &mut f0b[0][..n], &mut f1b[0][..n], &s.fx);
+            self.fx[0].process_stereo(
+                &self.mix[0][..n],
+                &self.mix[1][..n],
+                &mut f0b[0][..n],
+                &mut f1b[0][..n],
+                &s.fx,
+            );
         }
 
         // ---- backing track + master
@@ -488,24 +522,23 @@ impl Engine {
         self.cpu += (load - self.cpu) * 0.05;
         m.cpu.store(bits(self.cpu), Ordering::Relaxed);
     }
-
-    fn synth_has_tail(&self) -> bool {
-        false
-    }
 }
 
 /// Soft limiter: transparent below 0.8, smooth knee up to +-1.
 #[inline]
 fn limit(x: f32) -> f32 {
     let a = x.abs();
-    if a <= 0.8 {
-        x
-    } else {
-        x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
-    }
+    if a <= 0.8 { x } else { x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh()) }
 }
 
-fn fill_from_track(car: &mut [[f32; BLOCK]; 2], track: Option<&Clip>, pos: u64, playing: bool, looping: bool, n: usize) {
+fn fill_from_track(
+    car: &mut [[f32; BLOCK]; 2],
+    track: Option<&Clip>,
+    pos: u64,
+    playing: bool,
+    looping: bool,
+    n: usize,
+) {
     car[0][..n].fill(0.0);
     car[1][..n].fill(0.0);
     let Some(t) = track else { return };

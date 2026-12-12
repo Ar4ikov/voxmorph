@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, ext: zip }
+          - { name: linux-x64, os: ubuntu-latest, ext: tar.gz }
+          - { name: macos, os: macos-latest, ext: tar.gz }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libvulkan-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/voxmorph
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/voxmorph.exe target/release/voxmorph-cli.exe dist/voxmorph/
+          else
+            cp target/release/voxmorph target/release/voxmorph-cli dist/voxmorph/
+          fi
+          cp README.md LICENSE-MIT LICENSE-APACHE dist/voxmorph/
+          cd dist
+          if [ "${{ matrix.ext }}" = "zip" ]; then
+            7z a "voxmorph-${{ matrix.name }}.zip" voxmorph
+          else
+            tar czf "voxmorph-${{ matrix.name }}.tar.gz" voxmorph
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxmorph-${{ matrix.name }}
+          path: dist/voxmorph-${{ matrix.name }}.${{ matrix.ext }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

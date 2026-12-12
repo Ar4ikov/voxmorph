@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_range_loop)]
 use voxmorph::dsp::psola::{PitchMap, PitchShifter, ShiftCtrl};
 
 mod common;
@@ -61,7 +62,10 @@ fn scale_snap_to_a() {
     let formants = [(700.0, 8.0), (1200.0, 10.0)];
     let x = voice(250.0, 3.0, &formants);
     // allow only A (pitch class 9 relative to C root): mask bit 9
-    let y = run(&x, &ShiftCtrl { map: PitchMap::Scale { mask: 1 << 9, root: 0, strength: 1.0 }, ..Default::default() });
+    let y = run(
+        &x,
+        &ShiftCtrl { map: PitchMap::Scale { mask: 1 << 9, root: 0, strength: 1.0 }, ..Default::default() },
+    );
     let f = median_f0(&y);
     // nearest A to 250 Hz is A3=220 (3.0 st away) vs A4=440
     assert!((f - 220.0).abs() < 5.0, "got {f}");

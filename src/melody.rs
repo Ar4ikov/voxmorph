@@ -24,6 +24,7 @@ pub struct Melody {
 
 impl Melody {
     pub fn new(name: &str, mut notes: Vec<Note>) -> Self {
+        notes.retain(|n| n.start.is_finite() && n.dur.is_finite() && n.midi.is_finite() && n.dur > 0.0);
         notes.sort_by(|a, b| a.start.total_cmp(&b.start));
         let length = notes.iter().map(|n| n.start + n.dur).fold(0.0, f32::max);
         Self { name: name.to_owned(), notes, length }
@@ -57,12 +58,21 @@ impl Melody {
                 continue;
             }
             if let Some(v) = tok.to_ascii_lowercase().strip_prefix("bpm=") {
-                bpm = v.parse::<f32>().map_err(|_| format!("bad tempo '{tok}'"))?.clamp(20.0, 400.0);
+                let b = v
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|b| b.is_finite())
+                    .ok_or_else(|| format!("bad tempo '{tok}'"))?;
+                bpm = b.clamp(20.0, 400.0);
                 continue;
             }
             let (name, dur) = match tok.split_once(':').or_else(|| tok.split_once('/')) {
                 Some((n, d)) => {
-                    let beats = d.parse::<f32>().map_err(|_| format!("bad duration in '{tok}'"))?;
+                    let beats = d
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|b| b.is_finite() && *b > 0.0)
+                        .ok_or_else(|| format!("bad duration in '{tok}'"))?;
                     (n, beats.clamp(0.0625, 64.0))
                 }
                 None => (tok, 1.0),
@@ -90,7 +100,8 @@ impl Melody {
         let sec = |sample: usize| sample as f32 / ENGINE_RATE as f32;
         let hop = HOP as f32 / ENGINE_RATE as f32;
         // median-filter (5 frames) the quantised pitch
-        let q: Vec<Option<i32>> = c.iter().map(|&(_, f)| (f > 0.0).then(|| hz_to_midi(f).round() as i32)).collect();
+        let q: Vec<Option<i32>> =
+            c.iter().map(|&(_, f)| (f > 0.0).then(|| hz_to_midi(f).round() as i32)).collect();
         let mut smooth: Vec<Option<i32>> = vec![None; q.len()];
         for i in 0..q.len() {
             let lo = i.saturating_sub(2);
@@ -142,7 +153,8 @@ impl Melody {
     /// Import a Standard MIDI File. Picks the most melody-like track automatically.
     pub fn from_midi(path: &Path) -> Result<Melody, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read file: {e}"))?;
-        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "MIDI".into());
+        let name =
+            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "MIDI".into());
         Self::from_midi_bytes(&name, &bytes)
     }
 

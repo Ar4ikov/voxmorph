@@ -120,7 +120,10 @@ impl Reverb {
         let mk = |spread: usize| -> (Vec<Comb>, Vec<Allpass>) {
             (
                 COMB_TUNING.iter().map(|&n| Comb::new(((n + spread) as f32 * scale) as usize)).collect(),
-                ALLPASS_TUNING.iter().map(|&n| Allpass::new(((n + spread) as f32 * scale) as usize)).collect(),
+                ALLPASS_TUNING
+                    .iter()
+                    .map(|&n| Allpass::new(((n + spread) as f32 * scale) as usize))
+                    .collect(),
             )
         };
         let (c0, a0) = mk(0);
@@ -170,6 +173,7 @@ pub struct FxChain {
     echo_lp: [f32; 2],
     reverb: Reverb,
     comp_gain: Smooth,
+    tails_live: bool,
 }
 
 impl Default for FxChain {
@@ -199,6 +203,7 @@ impl FxChain {
             echo_lp: [0.0; 2],
             reverb: Reverb::new(),
             comp_gain: Smooth::new(1.0),
+            tails_live: false,
         }
     }
 
@@ -239,7 +244,11 @@ impl FxChain {
         let pre = 1.0 + p.drive.clamp(0.0, 1.0) * 24.0;
         let drive_comp = 1.0 / soft_clip(pre * 0.5).max(0.2);
         if p.drive_on {
-            self.drive_lp.set_coeffs_from(&Biquad::lowpass(9000.0 - 6000.0 * p.drive.clamp(0.0, 1.0), 0.707, FS));
+            self.drive_lp.set_coeffs_from(&Biquad::lowpass(
+                9000.0 - 6000.0 * p.drive.clamp(0.0, 1.0),
+                0.707,
+                FS,
+            ));
         }
         for x in buf.iter_mut() {
             let mut v = *x;
@@ -288,7 +297,31 @@ impl FxChain {
     }
 
     /// Stereo stage (chorus, echo, reverb). Inputs and outputs may not alias.
-    pub fn process_stereo(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32], p: &FxSettings) {
+    fn clear_tails(&mut self) {
+        for d in self.echo.iter_mut() {
+            d.clear();
+        }
+        self.echo_lp = [0.0; 2];
+        self.reverb = Reverb::new();
+    }
+
+    pub fn process_stereo(
+        &mut self,
+        in_l: &[f32],
+        in_r: &[f32],
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        p: &FxSettings,
+    ) {
+        // stale tails must not replay when an effect is re-enabled
+        if !p.echo_on && !p.reverb_on {
+            if self.tails_live {
+                self.clear_tails();
+                self.tails_live = false;
+            }
+        } else {
+            self.tails_live = true;
+        }
         let echo_samples = (p.echo_ms.clamp(20.0, 1500.0) * 0.001 * FS).round();
         let echo_lp = 1.0 - 0.55;
         for k in 0..in_l.len() {

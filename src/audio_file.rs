@@ -49,6 +49,9 @@ impl Clip {
     }
 }
 
+/// Refuse absurdly long inputs instead of exhausting memory (about 40 min at 48 kHz).
+const MAX_FRAMES: usize = 48_000 * 60 * 40;
+
 /// Decode any supported file to a [`Clip`] at the engine rate.
 pub fn load_clip(path: &Path) -> Result<Clip, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("cannot open file: {e}"))?;
@@ -90,6 +93,9 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
         if packet.track_id != track_id {
             continue;
         }
+        if frames.len() > MAX_FRAMES {
+            return Err("the file is too long (limit about 40 minutes)".into());
+        }
         match decoder.decode(&packet) {
             Ok(decoded) => {
                 let spec = decoded.spec();
@@ -123,7 +129,7 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
     if frames.is_empty() {
         return Err("the file contains no decodable audio".into());
     }
-    if rate == 0 {
+    if !(8_000..=384_000).contains(&rate) {
         return Err("unknown sample rate".into());
     }
     let frames = if rate == ENGINE_RATE { frames } else { resample(&frames, rate, ENGINE_RATE) };
@@ -150,13 +156,19 @@ pub fn resample(input: &[[f32; 2]], from: u32, to: u32) -> Vec<[f32; 2]> {
         for k in (ci - HALF + 1)..=(ci + HALF) {
             let d = k as f64 - center;
             let x = d * cutoff;
-            let sinc = if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) };
+            let sinc = if x.abs() < 1e-9 {
+                1.0
+            } else {
+                (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+            };
             let wpos = d / HALF as f64;
             if wpos.abs() >= 1.0 {
                 continue;
             }
             // Blackman window
-            let w = 0.42 + 0.5 * (std::f64::consts::PI * wpos).cos() + 0.08 * (2.0 * std::f64::consts::PI * wpos).cos();
+            let w = 0.42
+                + 0.5 * (std::f64::consts::PI * wpos).cos()
+                + 0.08 * (2.0 * std::f64::consts::PI * wpos).cos();
             let c = sinc * w * cutoff;
             wsum += c;
             if k >= 0 && k < n {
@@ -172,7 +184,12 @@ pub fn resample(input: &[[f32; 2]], from: u32, to: u32) -> Vec<[f32; 2]> {
 
 /// Write stereo 16-bit PCM WAV.
 pub fn save_wav(path: &Path, frames: &[[f32; 2]], rate: u32) -> Result<(), String> {
-    let spec = hound::WavSpec { channels: 2, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
     let mut w = hound::WavWriter::create(path, spec).map_err(|e| format!("cannot create file: {e}"))?;
     for f in frames {
         for s in f {

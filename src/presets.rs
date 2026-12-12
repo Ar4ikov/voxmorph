@@ -236,13 +236,18 @@ pub fn builtin() -> Vec<Preset> {
             s.fx.chorus_on = true;
             s.fx.chorus_mix = 0.3;
         }),
-        p(CAT_VOCODER, "Track Vocoder", "Your voice sings through the loaded track. Load a track and press Play.", |s| {
-            s.mode = Mode::Vocoder;
-            s.vocoder.carrier = Carrier::Track;
-            s.vocoder.flatten = 0.9;
-            s.vocoder.bands = 32;
-            s.vocoder.sibilance = 0.8;
-        }),
+        p(
+            CAT_VOCODER,
+            "Track Vocoder",
+            "Your voice sings through the loaded track. Load a track and press Play.",
+            |s| {
+                s.mode = Mode::Vocoder;
+                s.vocoder.carrier = Carrier::Track;
+                s.vocoder.flatten = 0.9;
+                s.vocoder.bands = 32;
+                s.vocoder.sibilance = 0.8;
+            },
+        ),
         p(CAT_VOCODER, "Whisper", "Ghostly whispered speech.", |s| {
             s.mode = Mode::Vocoder;
             s.vocoder.carrier = Carrier::Noise;
@@ -264,14 +269,19 @@ pub fn builtin() -> Vec<Preset> {
             s.fx.ring_mix = 0.25;
         }),
         // ------------------------------------------------------------ vocaloid
-        p(CAT_VOCALOID, "Vocaloid - Hard Tune", "Your voice snapped to the melody, robotic idol style.", |s| {
-            s.mode = Mode::Vocaloid;
-            s.vocaloid.retune_ms = 0.0;
-            s.vocaloid.formant = 2.0;
-            s.vocaloid.vibrato_cents = 20.0;
-            s.fx.reverb_on = true;
-            s.fx.reverb_mix = 0.2;
-        }),
+        p(
+            CAT_VOCALOID,
+            "Vocaloid - Hard Tune",
+            "Your voice snapped to the melody, robotic idol style.",
+            |s| {
+                s.mode = Mode::Vocaloid;
+                s.vocaloid.retune_ms = 0.0;
+                s.vocaloid.formant = 2.0;
+                s.vocaloid.vibrato_cents = 20.0;
+                s.fx.reverb_on = true;
+                s.fx.reverb_mix = 0.2;
+            },
+        ),
         p(CAT_VOCALOID, "Vocaloid - Soft", "Smoother glides between notes.", |s| {
             s.mode = Mode::Vocaloid;
             s.vocaloid.retune_ms = 45.0;
@@ -315,9 +325,23 @@ pub fn config_file() -> Option<PathBuf> {
 }
 
 fn sanitize_file_name(name: &str) -> String {
-    let s: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+        .collect();
     let s = s.trim().to_owned();
-    if s.is_empty() { "preset".into() } else { s }
+    let s = if s.is_empty() { "preset".to_string() } else { s };
+    // Windows file names are case-insensitive and `/` or `:` collapse to `_`: add a short hash
+    // of the exact name so "A/B" vs "A_B" and "Test" vs "test" never collide.
+    let hash = name.chars().fold(0xcbf29ce4u32, |h, c| (h ^ c as u32).wrapping_mul(0x0100_0193));
+    format!("{s}-{:04x}", hash & 0xffff)
+}
+
+/// Write via a temporary file + rename so a crash can never leave truncated JSON behind.
+fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
 }
 
 pub fn save_user_preset(preset: &Preset) -> Result<PathBuf, String> {
@@ -325,7 +349,7 @@ pub fn save_user_preset(preset: &Preset) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.json", sanitize_file_name(&preset.name)));
     let json = serde_json::to_string_pretty(preset).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    write_atomic(&path, &json).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
@@ -342,7 +366,7 @@ pub fn load_user_presets() -> Vec<Preset> {
             p
         })
         .collect();
-    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v.sort_by_key(|p| p.name.to_lowercase());
     v
 }
 
@@ -408,7 +432,7 @@ impl AppConfig {
                 let _ = std::fs::create_dir_all(dir);
             }
             if let Ok(json) = serde_json::to_string_pretty(self) {
-                let _ = std::fs::write(path, json);
+                let _ = write_atomic(&path, &json);
             }
         }
     }

@@ -52,6 +52,10 @@ impl DriftControl {
         Self { smoothed: target_frames, target: target_frames, rate }
     }
 
+    pub fn set_target(&mut self, target: f64) {
+        self.target = target;
+    }
+
     /// `fill` = frames currently buffered. Returns a multiplier close to 1.0.
     #[inline]
     pub fn correction(&mut self, fill: f64) -> f64 {

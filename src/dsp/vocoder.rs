@@ -60,7 +60,8 @@ impl ChannelVocoder {
         let high = p.freq_high.clamp(low * 2.0, FS * 0.45);
         let cfg = Cfg { bands, low, high, bandwidth: p.bandwidth.clamp(0.4, 3.0) };
         if let Some(c) = self.cfg {
-            if c.bands == cfg.bands && c.low == cfg.low && c.high == cfg.high && c.bandwidth == cfg.bandwidth {
+            if c.bands == cfg.bands && c.low == cfg.low && c.high == cfg.high && c.bandwidth == cfg.bandwidth
+            {
                 return;
             }
         }
@@ -103,11 +104,8 @@ impl ChannelVocoder {
         let flatten = p.flatten.clamp(0.0, 1.0);
         let gain = db_to_lin(p.level_db) * 1.6;
         let sib = p.sibilance;
-        let shift_bands = if self.log_spacing > 0.0 {
-            -(2f32.powf(p.formant / 12.0)).ln() / self.log_spacing
-        } else {
-            0.0
-        };
+        let shift_bands =
+            if self.log_spacing > 0.0 { -(2f32.powf(p.formant / 12.0)).ln() / self.log_spacing } else { 0.0 };
         // sib_hp is fixed; sample loop
         for k in 0..modu.len() {
             let x = modu[k];

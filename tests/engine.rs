@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_range_loop)]
 mod common;
 use std::sync::Arc;
 use std::time::Instant;
@@ -14,7 +15,10 @@ fn track(secs: f32) -> Clip {
     let a = saw(196.0, secs);
     let b = saw(247.0, secs);
     let n = noise(a.len(), 0.05, 7);
-    Clip::from_mono("test", &a.iter().zip(&b).zip(&n).map(|((x, y), z)| 0.5 * (x + y) + z).collect::<Vec<_>>())
+    Clip::from_mono(
+        "test",
+        &a.iter().zip(&b).zip(&n).map(|((x, y), z)| 0.5 * (x + y) + z).collect::<Vec<_>>(),
+    )
 }
 
 fn job(settings: Settings, voice: Vec<f32>) -> OfflineJob {
@@ -63,7 +67,13 @@ fn voice_mode_keeps_input_output_time_aligned() {
     }
     let s = Settings::default();
     let out = render_offline(
-        &OfflineJob { voice: Clip::from_mono("v", &v), settings: s, track: None, melody: None, tail_seconds: 0.1 },
+        &OfflineJob {
+            voice: Clip::from_mono("v", &v),
+            settings: s,
+            track: None,
+            melody: None,
+            tail_seconds: 0.1,
+        },
         |_| {},
     );
     let (idx, _) = out.iter().enumerate().max_by(|a, b| a.1[0].abs().total_cmp(&b.1[0].abs())).unwrap();
@@ -83,7 +93,16 @@ fn vocoder_follows_carrier_pitch_and_modulator_envelope() {
     s.vocoder.synth.chord = Chord::Single;
     s.vocoder.synth.unison = 1;
     s.vocoder.synth.root = 45; // A2 = 110 Hz
-    let out = render_offline(&OfflineJob { voice: Clip::from_mono("m", &m), settings: s, track: None, melody: None, tail_seconds: 0.0 }, |_| {});
+    let out = render_offline(
+        &OfflineJob {
+            voice: Clip::from_mono("m", &m),
+            settings: s,
+            track: None,
+            melody: None,
+            tail_seconds: 0.0,
+        },
+        |_| {},
+    );
     let l: Vec<f32> = out.iter().map(|f| f[0]).collect();
     let loud = rms(&l[10_000..40_000]);
     let quiet = rms(&l[56_000..90_000]);
@@ -119,7 +138,16 @@ fn vocoder_keeps_roughly_the_modulator_level() {
     s.mode = Mode::Vocoder;
     s.vocoder.carrier = Carrier::Noise;
     s.vocoder.sibilance = 0.0;
-    let out = render_offline(&OfflineJob { voice: Clip::from_mono("m", &m), settings: s, track: None, melody: None, tail_seconds: 0.0 }, |_| {});
+    let out = render_offline(
+        &OfflineJob {
+            voice: Clip::from_mono("m", &m),
+            settings: s,
+            track: None,
+            melody: None,
+            tail_seconds: 0.0,
+        },
+        |_| {},
+    );
     let l: Vec<f32> = out.iter().map(|f| f[0]).collect();
     let ratio = rms(&l[30_000..]) / rms(&m[30_000..]);
     assert!(ratio > 0.25 && ratio < 4.0, "level ratio {ratio}");
@@ -134,7 +162,13 @@ fn vocaloid_retunes_to_the_melody_note() {
     s.vocaloid.retune_ms = 0.0;
     let melody = Melody::parse_text("bpm=60 A3:4").unwrap();
     let out = render_offline(
-        &OfflineJob { voice: Clip::from_mono("v", &v), settings: s, track: None, melody: Some(Arc::new(melody)), tail_seconds: 0.0 },
+        &OfflineJob {
+            voice: Clip::from_mono("v", &v),
+            settings: s,
+            track: None,
+            melody: Some(Arc::new(melody)),
+            tail_seconds: 0.0,
+        },
         |_| {},
     );
     let l: Vec<f32> = out.iter().map(|f| f[0]).collect();
@@ -151,7 +185,13 @@ fn vocaloid_follow_octave_off_goes_to_the_exact_octave() {
     s.vocaloid.retune_ms = 0.0;
     let melody = Melody::parse_text("bpm=60 A4:4").unwrap();
     let out = render_offline(
-        &OfflineJob { voice: Clip::from_mono("v", &v), settings: s, track: None, melody: Some(Arc::new(melody)), tail_seconds: 0.0 },
+        &OfflineJob {
+            voice: Clip::from_mono("v", &v),
+            settings: s,
+            track: None,
+            melody: Some(Arc::new(melody)),
+            tail_seconds: 0.0,
+        },
         |_| {},
     );
     let l: Vec<f32> = out.iter().map(|f| f[0]).collect();
@@ -169,7 +209,13 @@ fn vocaloid_synth_singer_sings_the_melody_pitch() {
     s.vocoder.synth.unison = 1;
     let melody = Melody::parse_text("bpm=60 A3:4").unwrap();
     let out = render_offline(
-        &OfflineJob { voice: Clip::from_mono("v", &v), settings: s, track: None, melody: Some(Arc::new(melody)), tail_seconds: 0.0 },
+        &OfflineJob {
+            voice: Clip::from_mono("v", &v),
+            settings: s,
+            track: None,
+            melody: Some(Arc::new(melody)),
+            tail_seconds: 0.0,
+        },
         |_| {},
     );
     let l: Vec<f32> = out.iter().map(|f| f[0]).collect();
@@ -229,13 +275,29 @@ fn melody_text_and_audio_extraction() {
 fn midi_import_roundtrip() {
     use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
     let ticks = 480u16;
-    let mut melody_track = vec![TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::Tempo(500_000.into())) }];
+    let mut melody_track =
+        vec![TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::Tempo(500_000.into())) }];
     for (key, _) in [(60u8, 0), (62, 1), (64, 2)] {
-        melody_track.push(TrackEvent { delta: 0.into(), kind: TrackEventKind::Midi { channel: 0.into(), message: MidiMessage::NoteOn { key: key.into(), vel: 90.into() } } });
-        melody_track.push(TrackEvent { delta: (ticks as u32).into(), kind: TrackEventKind::Midi { channel: 0.into(), message: MidiMessage::NoteOff { key: key.into(), vel: 0.into() } } });
+        melody_track.push(TrackEvent {
+            delta: 0.into(),
+            kind: TrackEventKind::Midi {
+                channel: 0.into(),
+                message: MidiMessage::NoteOn { key: key.into(), vel: 90.into() },
+            },
+        });
+        melody_track.push(TrackEvent {
+            delta: (ticks as u32).into(),
+            kind: TrackEventKind::Midi {
+                channel: 0.into(),
+                message: MidiMessage::NoteOff { key: key.into(), vel: 0.into() },
+            },
+        });
     }
     melody_track.push(TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::EndOfTrack) });
-    let smf = Smf { header: Header::new(Format::SingleTrack, Timing::Metrical(ticks.into())), tracks: vec![melody_track] };
+    let smf = Smf {
+        header: Header::new(Format::SingleTrack, Timing::Metrical(ticks.into())),
+        tracks: vec![melody_track],
+    };
     let mut bytes = Vec::new();
     smf.write_std(&mut bytes).unwrap();
     let m = Melody::from_midi_bytes("t", &bytes).unwrap();
@@ -252,7 +314,8 @@ fn settings_json_is_forward_compatible() {
     let back: Settings = serde_json::from_str(&json).unwrap();
     assert_eq!(s, back);
     // unknown / missing fields must not break loading old presets
-    let partial: Settings = serde_json::from_str(r#"{"mode":"Vocoder","voice":{"pitch":3.0},"future_field":1}"#).unwrap();
+    let partial: Settings =
+        serde_json::from_str(r#"{"mode":"Vocoder","voice":{"pitch":3.0},"future_field":1}"#).unwrap();
     assert_eq!(partial.mode, Mode::Vocoder);
     assert_eq!(partial.voice.pitch, 3.0);
     assert_eq!(partial.fx, FxSettings::default());
@@ -264,7 +327,12 @@ fn wav_roundtrip_and_resample() {
     let dir = std::env::temp_dir().join("voxmorph_test_wav");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t.wav");
-    let sine: Vec<[f32; 2]> = (0..44_100).map(|i| { let v = 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin(); [v, -v] }).collect();
+    let sine: Vec<[f32; 2]> = (0..44_100)
+        .map(|i| {
+            let v = 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin();
+            [v, -v]
+        })
+        .collect();
     save_wav(&path, &sine, 44_100).unwrap();
     let clip = load_clip(&path).unwrap();
     // 44.1k -> 48k : one second stays one second

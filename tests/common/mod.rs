@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_range_loop)]
 #![allow(dead_code)]
 use rustfft::{FftPlanner, num_complex::Complex};
 use voxmorph::dsp::util::Biquad;
@@ -102,8 +103,11 @@ pub fn band_energy(x: &[f32], lo: f32, hi: f32) -> f32 {
 }
 
 pub fn median_f0(x: &[f32]) -> f32 {
-    let mut v: Vec<f32> =
-        voxmorph::dsp::pitch::contour(&x[x.len() / 2..]).into_iter().map(|c| c.1).filter(|f| *f > 0.0).collect();
+    let mut v: Vec<f32> = voxmorph::dsp::pitch::contour(&x[x.len() / 2..])
+        .into_iter()
+        .map(|c| c.1)
+        .filter(|f| *f > 0.0)
+        .collect();
     assert!(!v.is_empty(), "no voiced frames detected");
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
