@@ -402,6 +402,8 @@ pub struct AppConfig {
     pub preset: String,
     pub melody_text: String,
     pub last_dir: Option<PathBuf>,
+    /// Last loaded AI voice model (.vxm).
+    pub ai_model: Option<PathBuf>,
 }
 
 impl Default for AppConfig {
@@ -416,6 +418,7 @@ impl Default for AppConfig {
             preset: "Natural".into(),
             melody_text: "bpm=100 C4 D4 E4 G4:2 R E4 D4 C4:3".into(),
             last_dir: None,
+            ai_model: None,
         }
     }
 }

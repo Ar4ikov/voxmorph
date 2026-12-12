@@ -1,5 +1,6 @@
 //! egui front-end.
 mod app;
+pub mod lab;
 mod tabs;
 mod theme;
 mod widgets;

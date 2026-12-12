@@ -6,6 +6,7 @@
 )]
 //! VoxMorph - real-time voice changer, vocoder and vocaloid-style retuner.
 
+pub mod ai;
 pub mod audio_file;
 pub mod dsp;
 pub mod melody;

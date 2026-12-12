@@ -28,6 +28,7 @@ impl App {
                         Mode::Voice => "Classic voice changer: shift pitch and formants, auto-tune, robot.",
                         Mode::Vocoder => "Your voice articulates a synth, a loaded track or noise. See the Vocoder tab.",
                         Mode::Vocaloid => "Your voice is retuned to a melody, like a singing synthesizer. See the Vocaloid tab.",
+                        Mode::Ai => "A neural network converts your voice into another one. See the AI voice tab.",
                     },
                 );
             });

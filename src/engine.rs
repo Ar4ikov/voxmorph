@@ -227,6 +227,8 @@ impl Engine {
         match settings.mode {
             Mode::Voice | Mode::Vocaloid => LATENCY,
             Mode::Vocoder => 0,
+            // filled in by the AI runtime (model block + worker hop); see crate::ai
+            Mode::Ai => 0,
         }
     }
 
@@ -291,6 +293,13 @@ impl Engine {
         let mut target_report = -1.0f32;
 
         match s.mode {
+            Mode::Ai => {
+                // placeholder until crate::ai is wired in: pass the voice through
+                for k in 0..n {
+                    self.mix[0][k] = self.x[k];
+                    self.mix[1][k] = self.x[k];
+                }
+            }
             Mode::Voice => {
                 let v = &s.voice;
                 let (map, key_note) = if v.robot {

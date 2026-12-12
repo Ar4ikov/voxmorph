@@ -12,15 +12,18 @@ pub enum Mode {
     Vocoder,
     /// Your voice is retuned to a melody (MIDI, keyboard, track) like a singing synth.
     Vocaloid,
+    /// Neural voice conversion with a loaded `.vxm` model.
+    Ai,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Voice, Mode::Vocoder, Mode::Vocaloid];
+    pub const ALL: [Mode; 4] = [Mode::Voice, Mode::Vocoder, Mode::Vocaloid, Mode::Ai];
     pub fn label(self) -> &'static str {
         match self {
             Mode::Voice => "Voice changer",
             Mode::Vocoder => "Vocoder",
             Mode::Vocaloid => "Vocaloid",
+            Mode::Ai => "AI voice",
         }
     }
 }
@@ -347,6 +350,24 @@ impl Default for VocaloidSettings {
     }
 }
 
+/// Settings of the neural (AI) voice conversion mode. The model file itself is chosen in
+/// the AI tab and remembered in the app config (it is not part of presets).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    /// Pitch shift in semitones fed to models that accept an f0 / pitch input.
+    pub pitch: f32,
+    /// 0 = original voice, 1 = fully converted.
+    pub mix: f32,
+    /// Output level of the converted voice in dB.
+    pub level_db: f32,
+}
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self { pitch: 0.0, mix: 1.0, level_db: 0.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FxSettings {
@@ -445,6 +466,7 @@ pub struct Settings {
     pub voice: VoiceSettings,
     pub vocoder: VocoderSettings,
     pub vocaloid: VocaloidSettings,
+    pub ai: AiSettings,
     pub fx: FxSettings,
 }
 impl Default for Settings {
@@ -459,6 +481,7 @@ impl Default for Settings {
             voice: VoiceSettings::default(),
             vocoder: VocoderSettings::default(),
             vocaloid: VocaloidSettings::default(),
+            ai: AiSettings::default(),
             fx: FxSettings::default(),
         }
     }

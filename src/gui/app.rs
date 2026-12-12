@@ -22,16 +22,18 @@ pub enum Tab {
     Voice,
     Vocoder,
     Vocaloid,
+    Ai,
     Effects,
     Presets,
     Setup,
 }
 
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 6] = [
+    pub const ALL: [(Tab, &'static str); 7] = [
         (Tab::Voice, "Voice"),
         (Tab::Vocoder, "Vocoder"),
         (Tab::Vocaloid, "Vocaloid"),
+        (Tab::Ai, "AI voice"),
         (Tab::Effects, "Effects"),
         (Tab::Presets, "Presets"),
         (Tab::Setup, "Setup / Help"),
@@ -40,6 +42,7 @@ impl Tab {
         match s.to_ascii_lowercase().as_str() {
             "vocoder" => Tab::Vocoder,
             "vocaloid" => Tab::Vocaloid,
+            "ai" => Tab::Ai,
             "effects" | "fx" => Tab::Effects,
             "presets" => Tab::Presets,
             "setup" | "help" => Tab::Setup,
@@ -100,6 +103,7 @@ pub struct App {
     pub bypass: bool,
     pub mute: bool,
     pub reset_armed: Option<Instant>,
+    pub lab: crate::gui::lab::Lab,
     last_sent: Option<Settings>,
 
     in_level: f32,
@@ -151,6 +155,7 @@ impl App {
             bypass: false,
             mute: false,
             reset_armed: None,
+            lab: crate::gui::lab::Lab::default(),
             last_sent: None,
             in_level: 0.0,
             out_level: 0.0,
@@ -607,6 +612,9 @@ impl App {
     fn prepare_screenshot(&mut self) {
         let s = &mut self.settings;
         match self.tab {
+            Tab::Ai => {
+                s.mode = Mode::Ai;
+            }
             Tab::Voice => {
                 s.mode = Mode::Voice;
                 s.voice.pitch = 3.0;
@@ -819,6 +827,7 @@ impl eframe::App for App {
                         Tab::Voice => self.voice_tab(ui),
                         Tab::Vocoder => self.vocoder_tab(ui),
                         Tab::Vocaloid => self.vocaloid_tab(ui),
+                        Tab::Ai => self.ai_tab(ui),
                         Tab::Effects => self.effects_tab(ui),
                         Tab::Presets => self.presets_tab(ui),
                         Tab::Setup => self.setup_tab(ui),
@@ -826,6 +835,11 @@ impl eframe::App for App {
                 });
             });
         self.handle_keyboard(&ctx);
+        // Training Lab lives in its own window (crate::gui::lab)
+        self.lab.show(&ctx);
+        if let Some(path) = self.lab.take_model_to_load() {
+            self.load_ai_model(path);
+        }
     }
 
     fn on_exit(&mut self) {
