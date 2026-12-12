@@ -14,6 +14,11 @@ use crate::params::Mode;
 impl App {
     pub(in crate::gui) fn vocaloid_tab(&mut self, ui: &mut Ui) {
         self.mode_banner(ui, Mode::Vocaloid);
+        ui.horizontal(|ui| {
+            if self.reset_tab_button(ui, "vocaloid") {
+                self.settings.vocaloid = crate::params::VocaloidSettings::default();
+            }
+        });
         let ctx = ui.ctx().clone();
         let shared = self.shared.clone();
         card(ui, "How it works", |ui| {

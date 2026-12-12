@@ -99,6 +99,7 @@ pub struct App {
     pub summary: String,
     pub bypass: bool,
     pub mute: bool,
+    pub reset_armed: Option<Instant>,
     last_sent: Option<Settings>,
 
     in_level: f32,
@@ -149,6 +150,7 @@ impl App {
             summary: String::new(),
             bypass: false,
             mute: false,
+            reset_armed: None,
             last_sent: None,
             in_level: 0.0,
             out_level: 0.0,
@@ -327,16 +329,39 @@ impl App {
         s
     }
 
+    /// Apply a preset completely (devices are kept, everything that shapes the sound is not).
     pub fn apply_preset(&mut self, p: &Preset) {
-        let keep_in = self.settings.input_gain_db;
-        let keep_gate = self.settings.gate;
-        let keep_out = self.settings.output_gain_db;
         self.settings = p.settings;
-        self.settings.output_gain_db = keep_out;
-        self.settings.input_gain_db = keep_in;
-        self.settings.gate = keep_gate;
+        self.bypass = false;
         self.cfg.preset = p.name.clone();
         self.shared.release_all_keys();
+        self.shared.test_tone.store(false, Ordering::Relaxed);
+    }
+
+    /// Factory reset of all sound settings (devices, track and melody stay loaded).
+    pub fn reset_all(&mut self) {
+        self.settings = Settings::default();
+        self.bypass = false;
+        self.mute = false;
+        self.cfg.preset = "Natural".into();
+        self.shared.release_all_keys();
+        self.shared.test_tone.store(false, Ordering::Relaxed);
+        self.info("All settings were reset to defaults.");
+    }
+
+    /// Small "Reset this tab" button aligned to the right.
+    pub fn reset_tab_button(&mut self, ui: &mut egui::Ui, what: &str) -> bool {
+        let mut clicked = false;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = ui
+                .button(format!("Reset {what}"))
+                .on_hover_text(format!("Put every {what} control back to its default value."))
+                .clicked();
+        });
+        if clicked {
+            self.info(format!("{what} reset to defaults."));
+        }
+        clicked
     }
 
     // ------------------------------------------------------------ background work

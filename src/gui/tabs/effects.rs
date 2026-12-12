@@ -5,6 +5,11 @@ use crate::gui::widgets::*;
 
 impl App {
     pub(in crate::gui) fn effects_tab(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if self.reset_tab_button(ui, "effects") {
+                self.settings.fx = crate::params::FxSettings::default();
+            }
+        });
         hint(
             ui,
             "Effects run after the voice engine, in this order: EQ, drive, bitcrusher, ring mod, telephone, compressor, chorus, echo, reverb. Switch a card on to hear it.",

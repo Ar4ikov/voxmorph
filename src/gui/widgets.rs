@@ -83,6 +83,13 @@ impl<'a> Knob<'a> {
                 *self.value = self.value_at(n);
             }
         }
+        if *self.value != before && !resp.double_clicked() {
+            // sticky default: values very close to the default snap onto it, so e.g. a pitch
+            // knob nudged to +0.2 st does not silently keep the pitch shifter running
+            if (n - self.to_norm(self.default)).abs() < 0.025 {
+                *self.value = self.default;
+            }
+        }
         if *self.value != before {
             let p = 10f32.powi(self.decimals as i32 + 1);
             *self.value = (*self.value * p).round() / p;

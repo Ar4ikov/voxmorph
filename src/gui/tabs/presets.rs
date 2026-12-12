@@ -68,6 +68,24 @@ fn preset_grid(ui: &mut Ui, items: &[&Preset], selected: &str) -> Option<Preset>
 impl App {
     pub(in crate::gui) fn presets_tab(&mut self, ui: &mut Ui) {
         let mut apply: Option<Preset> = None;
+        card(ui, "Start over", |ui| {
+            ui.horizontal(|ui| {
+                let armed = self.reset_armed.is_some_and(|t| t.elapsed().as_secs_f32() < 4.0);
+                let text = if armed { "Click again to confirm" } else { "Reset everything to defaults" };
+                let btn = egui::Button::new(RichText::new(text).strong()).fill(if armed { WARN.gamma_multiply(0.5) } else { WIDGET });
+                if ui.add(btn).on_hover_text("Puts every voice, vocoder, vocaloid, effect and level setting back to factory defaults. Your audio devices, loaded track and melody stay.").clicked() {
+                    if armed {
+                        self.reset_armed = None;
+                        self.reset_all();
+                    } else {
+                        self.reset_armed = Some(std::time::Instant::now());
+                    }
+                }
+                ui.add_space(10.0);
+                hint(ui, "Sounds worse than before? Reset, then pick a preset below - a preset now replaces all settings, including levels.");
+            });
+        });
+        ui.add_space(8.0);
         let selected = self.cfg.preset.clone();
 
         // Built-in, grouped by category (in order of appearance).

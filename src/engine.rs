@@ -306,8 +306,9 @@ impl Engine {
                 let _ = key_note;
                 let ctrl = ShiftCtrl {
                     map,
-                    post_ratio: semi_to_ratio(v.pitch),
-                    formant: semi_to_ratio(v.formant),
+                    // tiny offsets are inaudible but would keep PSOLA running: treat them as 0
+                    post_ratio: semi_to_ratio(if v.pitch.abs() < 0.1 { 0.0 } else { v.pitch }),
+                    formant: semi_to_ratio(if v.formant.abs() < 0.1 { 0.0 } else { v.formant }),
                     retune_ms: if v.autotune && !v.robot { v.speed_ms } else { 0.0 },
                 };
                 self.shifter.process(&self.x[..n], &mut self.wet[..n], &mut self.dry[..n], &ctrl);

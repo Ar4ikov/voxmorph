@@ -239,13 +239,15 @@ pub fn builtin() -> Vec<Preset> {
         p(
             CAT_VOCODER,
             "Track Vocoder",
-            "Your voice sings through the loaded track. Load a track and press Play.",
+            "Load any song: a synth plays its chords in sync and your voice sings them over the track.",
             |s| {
                 s.mode = Mode::Vocoder;
-                s.vocoder.carrier = Carrier::Track;
-                s.vocoder.flatten = 0.9;
+                s.vocoder.carrier = Carrier::TrackChords;
+                s.vocoder.synth.unison = 3;
+                s.vocoder.synth.width = 0.9;
                 s.vocoder.bands = 32;
                 s.vocoder.sibilance = 0.8;
+                s.track_level = 0.6;
             },
         ),
         p(CAT_VOCODER, "Whisper", "Ghostly whispered speech.", |s| {

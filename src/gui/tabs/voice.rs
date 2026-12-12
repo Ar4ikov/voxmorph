@@ -12,6 +12,11 @@ fn hz_to_midi(hz: f32) -> f32 {
 
 impl App {
     pub(in crate::gui) fn voice_tab(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if self.reset_tab_button(ui, "voice") {
+                self.settings.voice = crate::params::VoiceSettings::default();
+            }
+        });
         card(ui, "Mode", |ui| {
             ui.horizontal(|ui| {
                 let items: Vec<(Mode, &str)> = Mode::ALL.iter().map(|m| (*m, m.label())).collect();

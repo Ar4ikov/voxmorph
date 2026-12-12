@@ -9,6 +9,12 @@ use crate::params::{Carrier, Chord, Mode, Wave, note_name};
 impl App {
     pub(in crate::gui) fn vocoder_tab(&mut self, ui: &mut Ui) {
         self.mode_banner(ui, Mode::Vocoder);
+        ui.horizontal(|ui| {
+            if self.reset_tab_button(ui, "vocoder") {
+                let carrier = self.settings.vocoder.carrier;
+                self.settings.vocoder = crate::params::VocoderSettings { carrier, ..Default::default() };
+            }
+        });
         card(ui, "Carrier - what your voice shapes", |ui| {
             ui.horizontal(|ui| {
                 let items: Vec<(Carrier, &str)> = Carrier::ALL.iter().map(|c| (*c, c.label())).collect();
