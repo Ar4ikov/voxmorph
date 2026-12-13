@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 
 use eframe::egui;
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
+    Align2, Color32, CornerRadius, FontId, Key, Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
     StrokeKind, Ui, Vec2, vec2,
 };
 
@@ -67,34 +67,93 @@ impl<'a> Knob<'a> {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
         let before = *self.value;
         let mut n = self.to_norm(*self.value);
+        let dn = self.to_norm(self.default);
+        let id = resp.id;
+        let raw_id = id.with("raw");
+        let edit_id = id.with("edit");
+        let value_rect =
+            Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 8.0), vec2(w, 18.0));
+        let fine = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+
+        // typed entry: click the number under the knob
+        let mut editing: Option<String> = ui.data(|d| d.get_temp(edit_id));
+        let clicked_value =
+            resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| value_rect.contains(p));
 
         if resp.double_clicked() {
             *self.value = self.default;
-            n = self.to_norm(self.default);
+            ui.data_mut(|d| d.remove::<String>(edit_id));
+            editing = None;
+        } else if clicked_value && editing.is_none() {
+            editing = Some(format!("{:.*}", self.decimals, *self.value));
+        } else if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(raw_id, n));
         } else if resp.dragged() {
+            // drag in ANY direction: right or up = more, left or down = less. The raw position is
+            // accumulated separately so small moves are never lost to rounding or the
+            // default detent below.
             let d = resp.drag_delta();
-            let fine = if ui.input(|i| i.modifiers.shift) { 0.2 } else { 1.0 };
-            n = (n + (-d.y + d.x * 0.5) / 170.0 * fine).clamp(0.0, 1.0);
-            *self.value = self.value_at(n);
+            let mut raw: f32 = ui.data(|m| m.get_temp(raw_id)).unwrap_or(n);
+            raw = (raw + (d.x - d.y) / 200.0 * if fine { 0.15 } else { 1.0 }).clamp(0.0, 1.0);
+            ui.data_mut(|m| m.insert_temp(raw_id, raw));
+            // gentle detent at the default (only while passing through it)
+            n = if (raw - dn).abs() < 0.012 { dn } else { raw };
+            *self.value = if n == dn { self.default } else { self.value_at(n) };
         } else if resp.hovered() {
-            let s = ui.input(|i| i.smooth_scroll_delta.y);
+            // mouse wheel / touchpad: consume it so the page does not scroll at the same time
+            let s = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
             if s != 0.0 {
-                n = (n + s / 1500.0).clamp(0.0, 1.0);
+                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                // one wheel notch (~50 px) = 2.5 % of the range
+                n = (n + s / 2000.0 * if fine { 0.2 } else { 1.0 }).clamp(0.0, 1.0);
+                *self.value = self.value_at(n);
+            }
+            // arrow keys while hovered
+            let k = ui.input(|i| {
+                (i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight)) as i32
+                    - (i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft)) as i32
+            });
+            if k != 0 && editing.is_none() {
+                n = (n + k as f32 * if fine { 0.005 } else { 0.02 }).clamp(0.0, 1.0);
                 *self.value = self.value_at(n);
             }
         }
-        if *self.value != before && !resp.double_clicked() {
-            // sticky default: values very close to the default snap onto it, so e.g. a pitch
-            // knob nudged to +0.2 st does not silently keep the pitch shifter running
-            if (n - self.to_norm(self.default)).abs() < 0.025 {
-                *self.value = self.default;
-            }
-        }
-        if *self.value != before {
+        if *self.value != before && *self.value != self.default {
             let p = 10f32.powi(self.decimals as i32 + 1);
             *self.value = (*self.value * p).round() / p;
         }
+        if let Some(mut text) = editing {
+            let r = ui.put(
+                Rect::from_center_size(value_rect.center(), vec2(w - 6.0, 20.0)),
+                egui::TextEdit::singleline(&mut text)
+                    .id(edit_id.with("te"))
+                    .align(Align2::CENTER_CENTER)
+                    .font(FontId::proportional(12.5)),
+            );
+            if !r.has_focus() && !r.lost_focus() {
+                r.request_focus();
+            }
+            let done = r.lost_focus();
+            let cancel = ui.input(|i| i.key_pressed(Key::Escape));
+            if done && !cancel {
+                let t = text.trim().trim_end_matches(self.unit.trim()).trim().replace(',', ".");
+                if let Ok(v) = t.parse::<f32>() {
+                    if v.is_finite() {
+                        *self.value = v;
+                    }
+                }
+            }
+            ui.data_mut(|d| {
+                if done || cancel {
+                    d.remove::<String>(edit_id);
+                } else {
+                    d.insert_temp(edit_id, text);
+                }
+            });
+        }
         *self.value = self.value.clamp(self.min, self.max);
+        let n = self.to_norm(*self.value);
+        let is_editing = ui.data(|d| d.get_temp::<String>(edit_id).is_some());
 
         let p = ui.painter_at(rect);
         let active = resp.hovered() || resp.dragged();
@@ -139,15 +198,21 @@ impl<'a> Knob<'a> {
             [c + Vec2::angled(a_val) * (r - 17.0), c + Vec2::angled(a_val) * (r - 9.5)],
             Stroke::new(2.5, Color32::WHITE),
         );
-        p.text(
-            Pos2::new(rect.center().x, rect.bottom() - 8.0),
-            Align2::CENTER_CENTER,
-            format!("{:.*}{}", self.decimals, *self.value, self.unit),
-            FontId::proportional(12.5),
-            TEXT,
-        );
+        if !is_editing {
+            let hover_val = resp.hover_pos().is_some_and(|p| value_rect.contains(p));
+            if hover_val {
+                p.rect_filled(value_rect.shrink2(vec2(6.0, 0.0)), CornerRadius::same(4), WIDGET);
+            }
+            p.text(
+                value_rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{:.*}{}", self.decimals, *self.value, self.unit),
+                FontId::proportional(12.5),
+                TEXT,
+            );
+        }
         if !self.tip.is_empty() {
-            resp.on_hover_text(format!("{}\n\nDrag up/down to change (hold Shift for fine). Double-click to reset. Mouse wheel also works.", self.tip));
+            resp.on_hover_text(format!("{}\n\nDrag in any direction (right/up = more), mouse wheel or arrow keys. Shift = fine. Click the number to type a value, double-click the knob to reset.", self.tip));
         }
         *self.value != before
     }
@@ -422,4 +487,102 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool, tip: &str) -> Response
         }
     }
     resp.on_hover_text(tip)
+}
+
+#[cfg(test)]
+mod knob_tests {
+    use super::*;
+    use egui::{Event, PointerButton, RawInput};
+
+    /// Drive a knob with synthetic pointer events; returns the value after each frame.
+    fn drive(start: f32, default: f32, frames: &[Vec<Event>]) -> Vec<f32> {
+        let ctx = egui::Context::default();
+        let mut v = start;
+        let mut out = vec![];
+        for ev in frames {
+            let input = RawInput { events: ev.clone(), ..Default::default() };
+            let mut o = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    Knob::new("k", &mut v, -12.0, 12.0).default(default).dec(1).show(ui);
+                });
+            });
+            o.textures_delta.clear();
+            out.push(v);
+        }
+        out
+    }
+    fn mv(x: f32, y: f32) -> Event {
+        Event::PointerMoved(Pos2::new(x, y))
+    }
+    fn btn(x: f32, y: f32, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos: Pos2::new(x, y),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn knob_center() -> (f32, f32) {
+        // first widget in a CentralPanel: margin 8, knob 74x92, dial centre ~46 px from top
+        (8.0 + 37.0, 8.0 + 46.0)
+    }
+
+    #[test]
+    fn slow_drag_leaves_the_default() {
+        let (x, y) = knob_center();
+        let mut frames = vec![vec![mv(x, y)], vec![btn(x, y, true)]];
+        // 60 frames of 1 px to the right: must move off the default (old bug: stuck at 0)
+        for k in 1..=60 {
+            frames.push(vec![mv(x + k as f32, y)]);
+        }
+        frames.push(vec![btn(x + 60.0, y, false)]);
+        let vals = drive(0.0, 0.0, &frames);
+        let last = *vals.last().unwrap();
+        assert!(last > 5.0, "slow horizontal drag should raise value, got {last} ({vals:?})");
+    }
+
+    #[test]
+    fn drag_left_and_down_lowers() {
+        let (x, y) = knob_center();
+        let mut frames = vec![vec![mv(x, y)], vec![btn(x, y, true)]];
+        for k in 1..=40 {
+            frames.push(vec![mv(x - k as f32, y + k as f32 * 0.5)]);
+        }
+        frames.push(vec![btn(x - 40.0, y + 20.0, false)]);
+        let last = *drive(3.0, 0.0, &frames).last().unwrap();
+        assert!(last < -2.0, "left/down drag should lower value, got {last}");
+    }
+
+    #[test]
+    fn upward_drag_still_works() {
+        let (x, y) = knob_center();
+        let mut frames = vec![vec![mv(x, y)], vec![btn(x, y, true)]];
+        for k in 1..=30 {
+            frames.push(vec![mv(x, y - 2.0 * k as f32)]);
+        }
+        frames.push(vec![btn(x, y - 60.0, false)]);
+        let last = *drive(0.0, 0.0, &frames).last().unwrap();
+        assert!(last > 5.0, "up drag should raise value, got {last}");
+    }
+
+    #[test]
+    fn wheel_changes_value() {
+        let (x, y) = knob_center();
+        let mut frames = vec![vec![mv(x, y)]];
+        for _ in 0..10 {
+            frames.push(vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, 50.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            }]);
+        }
+        for _ in 0..30 {
+            frames.push(vec![]);
+        }
+        let last = *drive(0.0, 0.0, &frames).last().unwrap();
+        assert!(last > 1.0, "wheel up should raise value, got {last}");
+    }
 }

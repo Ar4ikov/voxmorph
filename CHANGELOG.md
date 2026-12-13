@@ -3,6 +3,27 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-12-13
+
+### Added
+- **AI voice mode**: neural voice conversion with `.vxm` models (zip of `model.onnx` +
+  `meta.json`, see `docs/vxm-format.md`) running in ONNX Runtime on a worker thread; any model
+  sample rate (16 / 24 / 44.1 / 48 kHz), fp32 / fp16 / bf16 / int8 / int4 weights, CPU or GPU
+  (DirectML on Windows), model hot-swap, live inference load, precision variants.
+- **Training Lab** window: live loss / validation / learning-rate charts from `metrics.jsonl`,
+  analytics (speed, ETA, best values, trends), local training launcher, one-click model loading.
+- Open training pipeline in `training/` (dataset preparation, Beatrice-2 based streaming model
+  fine-tuning, `.vxm` export in several precisions, evaluation).
+- "Track chords (auto)" vocoder carrier: loading a track detects key and chords and just works.
+- Reset buttons per tab and "Reset everything to defaults"; presets apply completely.
+- Setup help for virtual cables, test tone, Discord tips.
+
+### Fixed
+- Knobs could get stuck at their default value when dragged slowly; knobs now turn by dragging
+  in any direction, mouse wheel (without scrolling the page) and arrow keys, Shift for fine
+  control, click the number to type a value, double-click to reset.
+- Smoother clock-drift compensation for virtual cables (no more volume "waves").
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
