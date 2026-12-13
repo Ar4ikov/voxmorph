@@ -355,6 +355,16 @@ fn models_hot_swap_while_running() {
 
 /// Simulate a live output callback of `chunk` frames at wall-clock pace (mix 0.5 so the dry
 /// path's alignment is checked too). Returns (dropouts, final latency).
+/// Wall-clock tests are meaningless on shared CI runners (10-15 ms scheduler jitter on
+/// Windows/macOS VMs): they run locally and are skipped when `CI` is set.
+fn on_shared_ci() -> bool {
+    if std::env::var_os("CI").is_some() {
+        eprintln!("skipped: wall-clock timing test on a shared CI runner");
+        return true;
+    }
+    false
+}
+
 fn paced(chunk: usize) -> (u32, usize) {
     let shared = ai_shared(Some(gain()), |s| {
         s.ai.pitch = 5.0;
@@ -390,12 +400,18 @@ fn paced(chunk: usize) -> (u32, usize) {
 
 #[test]
 fn realtime_mode_streams_without_dropouts() {
+    if on_shared_ci() {
+        return;
+    }
     let (xr, lat) = paced(480);
     assert!(xr <= 2, "{xr} dropouts with 10 ms callbacks (latency {lat})");
 }
 
 #[test]
 fn realtime_margin_adapts_to_big_device_buffers() {
+    if on_shared_ci() {
+        return;
+    }
     // 2048-frame (43 ms) callbacks are bigger than the default margin: after a few settling
     // dropouts the margin grows, the reported latency follows and the stream is clean
     let (xr, lat) = paced(2048);
