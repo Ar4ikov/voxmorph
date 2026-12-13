@@ -5,3 +5,7 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# training scripts
+training/third_party/
+__pycache__/

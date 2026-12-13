@@ -1,0 +1,22 @@
+# VoxMorph neural backend - training / export / evaluation (Python 3.10-3.12)
+# Install torch first with the CUDA build for your GPU, e.g.
+#   pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+torch>=2.4,<2.10
+torchaudio>=2.4,<2.9        # Beatrice needs the soundfile backend (torchaudio < 2.9)
+numpy
+soundfile
+pyworld>=0.3.2
+tqdm
+tensorboard                 # imported by the upstream Beatrice module
+# export
+onnx>=1.16
+onnxruntime>=1.18
+onnxconverter-common>=1.14  # fp16 export
+onnxscript
+# make_dummy_vxm.py only needs: numpy, onnx (+ onnxruntime for its self-test)
+# evaluation (optional)
+resemblyzer
+openai-whisper
+jiwer
+librosa
+pyarrow                     # evaluate.py: HF parquet shards

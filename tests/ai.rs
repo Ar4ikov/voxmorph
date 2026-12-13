@@ -497,3 +497,50 @@ fn finds_precision_variants() {
     assert_eq!(labels, ["fp32", "fp16", "int8"]);
     assert!(voxmorph::ai::precision_variants(&dir.join("other.vxm")).is_empty());
 }
+
+/// Real-model check (not in CI): `VXM=path cargo test --release --test ai real_model -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_model() {
+    let path = PathBuf::from(std::env::var("VXM").expect("set VXM"));
+    for prov in [voxmorph::ai::Provider::Cpu, voxmorph::ai::Provider::Gpu] {
+        let m = match VcModel::load_with(&path, prov) {
+            Ok(m) => m,
+            Err(e) => {
+                println!("{prov:?}: {e}");
+                continue;
+            }
+        };
+        let mut r = m.runner().unwrap();
+        let b = m.meta.block;
+        let x: Vec<f32> = (0..b).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();
+        let mut y = vec![0.0f32; b];
+        for _ in 0..20 {
+            r.process(&x, 0.0, &mut y).unwrap();
+        }
+        let n = 200;
+        let t0 = Instant::now();
+        for _ in 0..n {
+            r.process(&x, 0.0, &mut y).unwrap();
+        }
+        let per = t0.elapsed().as_secs_f64() / n as f64;
+        println!(
+            "{prov:?} ({:?}) {}: {:.2} ms per {} ms block, RTF {:.2}, finite={}",
+            m.provider,
+            m.meta.precision,
+            per * 1e3,
+            m.meta.block_seconds() * 1e3,
+            per / m.meta.block_seconds() as f64,
+            y.iter().all(|v| v.is_finite())
+        );
+        // end to end through the engine
+        let shared = ai_shared(Some(m.clone()), |_| {});
+        let mut e = Engine::new(shared.clone());
+        let lat = Engine::latency_for(&shared.settings(), &shared);
+        let input = sine(140.0, 48_000 * 2, 0.3);
+        let out = render(&mut e, &input);
+        let rms = (out.iter().map(|v| v * v).sum::<f32>() / out.len() as f32).sqrt();
+        println!("  engine latency {:.1} ms, out rms {rms:.3}", lat as f32 / 48.0);
+        assert!(out.iter().all(|v| v.is_finite()));
+    }
+}

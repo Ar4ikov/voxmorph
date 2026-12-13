@@ -1,0 +1,111 @@
+"""Locate / fetch the upstream Beatrice trainer and import its model classes.
+
+VoxMorph's neural backend reuses the network definitions and pretrained weights of
+**Beatrice Trainer 2.0.0-rc.0** (https://huggingface.co/fierce-cats/beatrice-trainer,
+MIT License, (c) 2024 Project Beatrice). We do not vendor its 4.5k-line training script;
+instead it is cloned once (pinned to a commit) and imported as a plain module. Everything
+upstream keeps under ``if __name__ == "__main__":`` (the training loop) is not executed.
+
+The checkout location is, in order: ``--beatrice-dir`` argument, ``$BEATRICE_DIR``,
+``<this dir>/third_party/beatrice-trainer``.
+"""
+from __future__ import annotations
+
+import gzip
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+BEATRICE_REPO = "https://huggingface.co/fierce-cats/beatrice-trainer"
+BEATRICE_COMMIT = "f34836de014b86956096878aecb8d3b17feaaa0b"  # 2.0.0-rc.0 (2025-08-31)
+
+PRETRAINED_PHONE = "assets/pretrained/122_checkpoint_03000000.pt"
+PRETRAINED_PITCH = "assets/pretrained/104_3_checkpoint_00300000.pt"
+PRETRAINED_BASE = "assets/pretrained/151_checkpoint_libritts_r_200_02750000.pt.gz"
+
+_module = None
+
+
+def default_dir() -> Path:
+    env = os.environ.get("BEATRICE_DIR")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parent / "third_party" / "beatrice-trainer"
+
+
+def ensure_checkout(path: Path | None = None) -> Path:
+    """Clone (git + git-lfs) the pinned Beatrice trainer if it is not there yet."""
+    path = Path(path) if path else default_dir()
+    if (path / "beatrice_trainer" / "__main__.py").is_file() and (path / PRETRAINED_BASE).is_file():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if not (path / ".git").is_dir():
+        print(f"cloning {BEATRICE_REPO} -> {path} (~450 MB incl. pretrained weights and noise/IR assets)")
+        subprocess.check_call(["git", "clone", BEATRICE_REPO, str(path)], env=env)
+    subprocess.check_call(["git", "-C", str(path), "checkout", "-q", BEATRICE_COMMIT], env=env)
+    subprocess.check_call(["git", "-C", str(path), "lfs", "pull"], env=env)
+    return path
+
+
+def load_module(path: Path | None = None):
+    """Import ``beatrice_trainer/__main__.py`` as module ``beatrice_core`` (cached)."""
+    global _module
+    if _module is not None:
+        return _module
+    path = ensure_checkout(path)
+    spec = importlib.util.spec_from_file_location("beatrice_core", path / "beatrice_trainer" / "__main__.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["beatrice_core"] = mod
+    spec.loader.exec_module(mod)
+    mod.BEATRICE_DIR = path
+    _module = mod
+    return mod
+
+
+def load_checkpoint(file: Path):
+    """Load a Beatrice-style checkpoint (``.pt`` or gzip-compressed ``.pt.gz``)."""
+    import torch
+
+    file = Path(file)
+    if file.suffix == ".gz":
+        with gzip.open(file, "rb") as f:
+            return torch.load(f, map_location="cpu", weights_only=True)
+    return torch.load(file, map_location="cpu", weights_only=True)
+
+
+def build_models(ckpt: dict, n_speakers: int | None = None, beatrice_dir: Path | None = None):
+    """Rebuild (phone_extractor, pitch_estimator, net_g) from a checkpoint dict, in eval mode.
+
+    The checkpoint must contain ``net_g``; ``phone_extractor``/``pitch_estimator`` are taken
+    from it when present, else from the pretrained files of the Beatrice checkout.
+    """
+    b = load_module(beatrice_dir)
+    root = b.BEATRICE_DIR
+    pe = b.PhoneExtractor().eval().requires_grad_(False)
+    if "phone_extractor" in ckpt:
+        pe.load_state_dict(ckpt["phone_extractor"])
+    else:
+        pe.load_state_dict(load_checkpoint(root / PRETRAINED_PHONE)["phone_extractor"], strict=False)
+    pi = b.PitchEstimator().eval().requires_grad_(False)
+    if "pitch_estimator" in ckpt:
+        pi.load_state_dict(ckpt["pitch_estimator"])
+    else:
+        pi.load_state_dict(load_checkpoint(root / PRETRAINED_PITCH)["pitch_estimator"])
+    sd = ckpt["net_g"]
+    if n_speakers is None:
+        n_speakers = sd["embed_speaker.weight"].shape[0]
+    h = ckpt.get("h", {})
+    net_g = b.ConverterNetwork(
+        pe, pi, n_speakers, h.get("pitch_bins", 448), h.get("hidden_channels", 256),
+        h.get("vq_topk", 4), h.get("training_time_vq", "none"),
+        h.get("phone_noise_ratio", 0.5), h.get("floor_noise_level", 1e-3),
+    )
+    missing, unexpected = net_g.load_state_dict(sd, strict=False)
+    bad = [k for k in missing if not k.startswith("melspectrograms")]
+    if bad or unexpected:
+        raise RuntimeError(f"checkpoint mismatch: missing={bad[:8]} unexpected={unexpected[:8]}")
+    net_g.eval().requires_grad_(False)
+    return pe, pi, net_g
