@@ -38,6 +38,8 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
+            # ort's copy-dylibs needs these to exist on a fresh runner
+            mkdir -p target/release/examples target/release/deps
             cargo build --release --features directml
           else
             cargo build --release
