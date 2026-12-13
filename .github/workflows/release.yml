@@ -38,8 +38,6 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            # ort's copy-dylibs needs these to exist on a fresh runner
-            mkdir -p target/release/examples target/release/deps
             cargo build --release --features directml
           else
             cargo build --release
@@ -51,7 +49,9 @@ jobs:
           mkdir -p dist/voxmorph
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/voxmorph.exe target/release/voxmorph-cli.exe dist/voxmorph/
-            cp target/release/DirectML.dll dist/voxmorph/ 2>/dev/null || true
+            # DirectML runtime that ort downloaded for the directml feature
+            dml=$(find "$LOCALAPPDATA/ort.pyke.io" -iname DirectML.dll | head -1)
+            test -n "$dml" && cp "$dml" dist/voxmorph/
           else
             cp target/release/voxmorph target/release/voxmorph-cli dist/voxmorph/
           fi
