@@ -52,6 +52,8 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
 import beatrice_compat as bc  # noqa: E402
+
+bc.patch_torchaudio()
 import streaming as S  # noqa: E402
 
 PRECISIONS = ["fp32", "fp16", "bf16", "int8", "int4"]

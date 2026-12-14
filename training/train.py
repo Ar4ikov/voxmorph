@@ -46,6 +46,8 @@ import torch.nn.functional as F  # noqa: E402
 
 import beatrice_compat as bc  # noqa: E402
 
+bc.patch_torchaudio()
+
 AUDIO_EXT = {".wav", ".flac", ".ogg", ".mp3", ".opus", ".m4a", ".aif", ".aiff"}
 
 

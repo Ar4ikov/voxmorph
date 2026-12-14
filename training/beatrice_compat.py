@@ -28,6 +28,62 @@ PRETRAINED_BASE = "assets/pretrained/151_checkpoint_libritts_r_200_02750000.pt.g
 _module = None
 
 
+def patch_torchaudio() -> None:
+    """Make new torchaudio releases look like the ones Beatrice was written for.
+
+    torchaudio 2.9+ removed ``list_audio_backends`` and routes ``load`` / ``save`` through the
+    optional ``torchcodec`` package. Beatrice asserts the soundfile backend at import time and
+    calls ``torchaudio.load(file, backend="soundfile")``. Where those are missing or would need
+    torchcodec, provide soundfile-based versions with the classic signatures. Idempotent;
+    a no-op on old torchaudio versions where everything still works.
+    """
+    import torchaudio
+
+    if getattr(torchaudio, "_voxmorph_patched", False):
+        return
+    import numpy as np
+    import soundfile as sf
+    import torch
+
+    def has_torchcodec() -> bool:
+        try:
+            import torchcodec  # noqa: F401
+
+            return True
+        except Exception:
+            return False
+
+    if not hasattr(torchaudio, "list_audio_backends"):
+        torchaudio.list_audio_backends = lambda: ["soundfile"]
+
+    ver = tuple(int(x) for x in torchaudio.__version__.split("+")[0].split(".")[:2] if x.isdigit())
+    if ver >= (2, 9) and not has_torchcodec():
+
+        def load(uri, frame_offset=0, num_frames=-1, normalize=True, channels_first=True, format=None,
+                 buffer_size=4096, backend=None):
+            if hasattr(uri, "read"):
+                data, sr = sf.read(uri, dtype="float32", always_2d=True)
+                data = data[frame_offset:] if num_frames < 0 else data[frame_offset:frame_offset + num_frames]
+            else:
+                stop = None if num_frames < 0 else frame_offset + num_frames
+                data, sr = sf.read(os.fspath(uri), start=frame_offset, stop=stop, dtype="float32", always_2d=True)
+            t = torch.from_numpy(np.ascontiguousarray(data.T if channels_first else data))
+            return t, sr
+
+        def save(uri, src, sample_rate, channels_first=True, format=None, encoding=None,
+                 bits_per_sample=None, buffer_size=4096, backend=None, compression=None):
+            x = src.detach().cpu().numpy()
+            if x.ndim == 1:
+                x = x[None]
+            sf.write(os.fspath(uri) if not hasattr(uri, "write") else uri,
+                     x.T if channels_first else x, int(sample_rate),
+                     subtype="PCM_16" if bits_per_sample == 16 else None, format=format)
+
+        torchaudio.load = load
+        torchaudio.save = save
+    torchaudio._voxmorph_patched = True
+
+
 def default_dir() -> Path:
     env = os.environ.get("BEATRICE_DIR")
     if env:
@@ -56,6 +112,10 @@ def load_module(path: Path | None = None):
     if _module is not None:
         return _module
     path = ensure_checkout(path)
+    patch_torchaudio()
+    # spawned DataLoader workers (Windows / macOS) re-import ``beatrice_core`` from
+    # beatrice_core.py next to this file; tell them where the checkout is
+    os.environ["BEATRICE_DIR"] = str(Path(path).resolve())
     spec = importlib.util.spec_from_file_location("beatrice_core", path / "beatrice_trainer" / "__main__.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["beatrice_core"] = mod
