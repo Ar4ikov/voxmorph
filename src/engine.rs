@@ -255,6 +255,8 @@ impl Engine {
     /// Process any number of frames (chunked internally).
     pub fn process(&mut self, input: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         debug_assert!(input.len() == out_l.len() && input.len() == out_r.len());
+        // the AI stage needs the device's burst size to size its real-time margin
+        self.ai.note_callback(input.len());
         let mut i = 0;
         while i < input.len() {
             let n = (input.len() - i).min(BLOCK);

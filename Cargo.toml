@@ -1,6 +1,6 @@
 [package]
 name = "voxmorph"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Real-time voice changer with vocoder, vocaloid-style singing and auto-tune. Works with any app through a virtual audio cable."
@@ -41,6 +41,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "mkv", "adpcm"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-22"], optional = true }
 zip = { version = "9.7.3", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_Foundation"] }
 
 [dev-dependencies]
 

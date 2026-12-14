@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.1] - 2026-12-13
+
+### Fixed
+- AI voice on GPU: the recurrent state of the model now stays on the device between blocks
+  (ping-pong I/O binding) instead of travelling host -> GPU -> host every 20 ms. DirectML
+  inference is about 2x faster (about 5 ms per 20 ms block for a 38 MB Beatrice-based model on an RTX 3060 Laptop) and no
+  longer floods the GPU bus. Output is bit-identical to before.
+- Dropouts in AI mode: the model is warmed up when it is loaded, its real speed on this machine
+  is measured and the real-time margin is sized from it; the audio device's callback size is
+  taken into account up front. No more clicks while the stream settles.
+- The AI worker thread runs at high priority.
+- Random crashes in the UI renderer ("Failed to create staging buffer") when the GPU was busy
+  with inference: the UI now renders on the low-power GPU (integrated one on hybrid laptops),
+  DirectML explicitly uses the high-performance GPU. `WGPU_POWER_PREF=high` restores the old
+  behaviour.
+- `crash.log` keeps all crashes with time, thread and backtrace instead of only the last one.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

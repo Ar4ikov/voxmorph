@@ -58,8 +58,22 @@ fn options(size: [f32; 2]) -> eframe::NativeOptions {
             .with_inner_size(size)
             .with_min_inner_size([900.0, 640.0])
             .with_icon(Arc::new(icon())),
+        wgpu_options: wgpu_options(),
         ..Default::default()
     }
+}
+
+/// Render the UI on the low-power GPU (the integrated one on hybrid laptops). The discrete GPU
+/// is then free for AI voice inference (DirectML picks the high-performance adapter); sharing
+/// it made the UI renderer fail to allocate under load. `WGPU_POWER_PREF=high` overrides.
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+    use eframe::wgpu::PowerPreference;
+    let mut cfg = WgpuConfiguration::default();
+    if let WgpuSetup::CreateNew(setup) = &mut cfg.wgpu_setup {
+        setup.power_preference = PowerPreference::from_env().unwrap_or(PowerPreference::LowPower);
+    }
+    cfg
 }
 
 /// Open the application window.

@@ -50,6 +50,9 @@ enum State {
 }
 
 /// The engine-owned half of the AI runtime. `process` is real-time safe.
+/// Callback size the base margin already covers (10 ms, the common WASAPI / CoreAudio period).
+const ENGINE_BLOCK_HINT: usize = 480;
+
 pub struct AiStage {
     ai: Arc<AiShared>,
     link: Arc<Link>,
@@ -68,6 +71,10 @@ pub struct AiStage {
     wet_gain: Smooth,
     mix: Smooth,
     starving: bool,
+    /// largest audio callback seen (frames); 0 until the first one
+    max_callback: usize,
+    /// model generation `max_callback` was applied to
+    cb_generation: u64,
 }
 
 impl Drop for AiStage {
@@ -113,6 +120,39 @@ impl AiStage {
             wet_gain: Smooth::new(1.0),
             mix: Smooth::new(1.0),
             starving: false,
+            max_callback: 0,
+            cb_generation: u64::MAX,
+        }
+    }
+
+    /// Tell the stage how many frames the audio device delivers per callback. The worker only
+    /// gets new input once per callback, so the margin must hold at least one callback on top
+    /// of the model's own margin: grow it right away instead of after a series of dropouts.
+    pub fn note_callback(&mut self, frames: usize) {
+        let generation = self.ai.generation();
+        if generation != self.cb_generation {
+            // a new model starts from its own base margin: apply the callback size again
+            self.cb_generation = generation;
+            self.max_callback = 0;
+        }
+        if frames <= self.max_callback || self.offline {
+            return;
+        }
+        self.max_callback = frames;
+        if !self.ai.has_model() || self.ai.offline() {
+            return;
+        }
+        let base = self.ai.base_margin();
+        let need = (base + frames.saturating_sub(ENGINE_BLOCK_HINT)).div_ceil(128) * 128;
+        let before = self.ai.margin();
+        if need > before {
+            let after = self.ai.grow_margin(need - before);
+            if self.state != State::Off && after > before {
+                self.silence += after - before;
+                let (prime, total) = self.ai.delays();
+                self.prime = prime;
+                self.delay = total.min(DRY_MAX - 1);
+            }
         }
     }
 
@@ -292,6 +332,7 @@ impl Worker {
     }
 
     fn run(mut self) {
+        raise_thread_priority();
         loop {
             if self.link.stop.load(Ordering::Acquire) || self.input.is_abandoned() {
                 return;
@@ -429,5 +470,18 @@ impl Worker {
             worked = true;
         }
         worked
+    }
+}
+
+/// The inference worker must not be preempted by the UI or other programs while a block is
+/// due: run it above normal priority (the audio callback itself already runs at real-time
+/// priority). Best effort; silently ignored where not permitted.
+fn raise_thread_priority() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+        };
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
 }

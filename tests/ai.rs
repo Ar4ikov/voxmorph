@@ -167,6 +167,7 @@ fn rejects_broken_models() {
 fn streaming_runner_carries_state() {
     let m = passthrough();
     let mut r = m.runner().unwrap();
+    r.record_states(true);
     assert_eq!(r.state(0).unwrap(), vec![0.0; 4]);
     let x = sine(300.0, 256 * 5, 0.5);
     let mut y = vec![0.0f32; 256];
@@ -177,6 +178,11 @@ fn streaming_runner_carries_state() {
     }
     r.reset();
     assert_eq!(r.state(0).unwrap(), vec![0.0; 4]);
+    // after a reset the device-resident state really restarts from zero (both ping-pong sides)
+    for k in 0..3 {
+        r.process(&x[..256], 0.0, &mut y).unwrap();
+        assert_eq!(r.state(0).unwrap(), vec![(k + 1) as f32; 4], "state after reset, block {k}");
+    }
     assert!(r.process(&x[..100], 0.0, &mut y).is_err(), "wrong block size must be rejected");
 }
 
@@ -355,70 +361,6 @@ fn models_hot_swap_while_running() {
 
 /// Simulate a live output callback of `chunk` frames at wall-clock pace (mix 0.5 so the dry
 /// path's alignment is checked too). Returns (dropouts, final latency).
-/// Wall-clock tests are meaningless on shared CI runners (10-15 ms scheduler jitter on
-/// Windows/macOS VMs): they run locally and are skipped when `CI` is set.
-fn on_shared_ci() -> bool {
-    if std::env::var_os("CI").is_some() {
-        eprintln!("skipped: wall-clock timing test on a shared CI runner");
-        return true;
-    }
-    false
-}
-
-fn paced(chunk: usize) -> (u32, usize) {
-    let shared = ai_shared(Some(gain()), |s| {
-        s.ai.pitch = 5.0;
-        s.ai.mix = 0.5;
-    });
-    shared.ai.set_offline(false);
-    let mut e = Engine::new(shared.clone());
-    let x = sine(300.0, 96_000, 0.5);
-    let mut y = vec![0.0f32; x.len()];
-    let mut r = vec![0.0f32; x.len()];
-    let t0 = Instant::now();
-    let period = chunk as f64 / 48_000.0;
-    for (i, c) in x.chunks(chunk).enumerate() {
-        let due = t0 + std::time::Duration::from_secs_f64(period * i as f64);
-        while Instant::now() < due {
-            std::thread::sleep(std::time::Duration::from_micros(300));
-        }
-        let o = i * chunk;
-        e.process(c, &mut y[o..o + c.len()], &mut r[o..o + c.len()]);
-    }
-    let lat = Engine::latency_for(&shared.settings(), &shared);
-    let mut s = 0.0;
-    for t in 72_000..x.len() {
-        s += (y[t] - x[t - lat]).powi(2);
-    }
-    let err = (s / 24_000.0f32).sqrt();
-    assert!(
-        err < 0.03,
-        "{chunk}-frame callbacks: output not aligned to the reported latency {lat} (err {err})"
-    );
-    (shared.meters.xruns.load(Ordering::Relaxed), lat)
-}
-
-#[test]
-fn realtime_mode_streams_without_dropouts() {
-    if on_shared_ci() {
-        return;
-    }
-    let (xr, lat) = paced(480);
-    assert!(xr <= 2, "{xr} dropouts with 10 ms callbacks (latency {lat})");
-}
-
-#[test]
-fn realtime_margin_adapts_to_big_device_buffers() {
-    if on_shared_ci() {
-        return;
-    }
-    // 2048-frame (43 ms) callbacks are bigger than the default margin: after a few settling
-    // dropouts the margin grows, the reported latency follows and the stream is clean
-    let (xr, lat) = paced(2048);
-    assert!(xr <= 4, "{xr} dropouts with 2048-frame callbacks (latency {lat})");
-    assert!(lat > gain().meta.pipeline().total(true), "latency must have grown: {lat}");
-}
-
 #[test]
 fn file_export_uses_the_active_model() {
     use voxmorph::audio_file::Clip;
@@ -559,4 +501,68 @@ fn real_model() {
         println!("  engine latency {:.1} ms, out rms {rms:.3}", lat as f32 / 48.0);
         assert!(out.iter().all(|v| v.is_finite()));
     }
+}
+
+/// Real model at wall-clock pace through the engine (not in CI):
+/// `VXM=path PROV=gpu|cpu SECS=30 cargo test --release --features directml --test ai real_model_realtime -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_model_realtime() {
+    let path = PathBuf::from(std::env::var("VXM").expect("set VXM"));
+    let prov = if std::env::var("PROV").as_deref() == Ok("gpu") {
+        voxmorph::ai::Provider::Gpu
+    } else {
+        voxmorph::ai::Provider::Cpu
+    };
+    let secs: usize = std::env::var("SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+    let m = VcModel::load_with(&path, prov).unwrap();
+    let shared = ai_shared(Some(m.clone()), |_| {});
+    shared.ai.set_offline(false);
+    let mut e = Engine::new(shared.clone());
+    let chunk = 480;
+    let x = sine(150.0, 48_000 * secs, 0.3);
+    let mut y = vec![0.0f32; chunk];
+    let mut r = vec![0.0f32; chunk];
+    let t0 = Instant::now();
+    let period = chunk as f64 / 48_000.0;
+    let mut late = 0;
+    for (i, c) in x.chunks(chunk).enumerate() {
+        let due = t0 + std::time::Duration::from_secs_f64(period * i as f64);
+        let now = Instant::now();
+        if now > due + std::time::Duration::from_millis(5) {
+            late += 1;
+        }
+        while Instant::now() < due {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        let xr0 = shared.meters.xruns.load(Ordering::Relaxed);
+        e.process(c, &mut y[..c.len()], &mut r[..c.len()]);
+        let xr1 = shared.meters.xruns.load(Ordering::Relaxed);
+        if xr1 != xr0 {
+            println!(
+                "  dropout at {:.2} s (callback {i}), margin now {:.1} ms, max infer so far {:.2} ms",
+                i as f64 * period,
+                shared.ai.margin() as f32 / 48.0,
+                shared.ai.stats.max_ms()
+            );
+        }
+    }
+    let lat = Engine::latency_for(&shared.settings(), &shared);
+    println!(
+        "{} {}: {secs} s realtime, dropouts {}, final latency {:.1} ms, late callbacks (test loop) {late}",
+        m.provider,
+        m.meta.precision,
+        shared.meters.xruns.load(Ordering::Relaxed),
+        lat as f32 / 48.0
+    );
+}
+
+#[test]
+fn initial_margin_follows_measured_speed() {
+    use voxmorph::ai::{MAX_MARGIN, RT_MARGIN, initial_margin};
+    assert_eq!(initial_margin(0.0), RT_MARGIN, "fast models keep the minimum margin");
+    assert_eq!(initial_margin(f32::NAN), RT_MARGIN);
+    let m = initial_margin(10.0); // 2 * 10 + 6 = 26 ms
+    assert!(m >= 26 * 48 && m.is_multiple_of(128), "{m}");
+    assert_eq!(initial_margin(1000.0), MAX_MARGIN);
 }

@@ -40,6 +40,15 @@ pub const RT_MARGIN: usize = 576;
 /// underrun adds the shortfall), up to this limit (~85 ms).
 pub const MAX_MARGIN: usize = 4096;
 
+/// Starting real-time margin (48 kHz samples) for a model whose slowest warm-up block took
+/// `worst_ms`: twice that plus 6 ms covers the spikes seen in practice (GPU drivers, the OS
+/// scheduler), never less than [`RT_MARGIN`]. Rare worse spikes still grow it at run time.
+pub fn initial_margin(worst_ms: f32) -> usize {
+    let ms = if worst_ms.is_finite() { worst_ms.max(0.0) * 2.0 + 6.0 } else { 0.0 };
+    let samples = (ms * crate::ENGINE_RATE as f32 / 1000.0).ceil() as usize;
+    samples.div_ceil(128).saturating_mul(128).clamp(RT_MARGIN, MAX_MARGIN)
+}
+
 /// Weight precisions a `.vxm` may declare (graph I/O is always fp32).
 pub const PRECISIONS: [&str; 5] = ["fp32", "fp16", "bf16", "int8", "int4"];
 
@@ -363,6 +372,7 @@ pub struct AiShared {
     offline: AtomicBool,
     /// Real-time margin; grows after underruns (large device buffers), reset on model change.
     margin: AtomicUsize,
+    base_margin: AtomicUsize,
     pub stats: AiStats,
     error: Mutex<Option<String>>,
 }
@@ -383,6 +393,7 @@ impl AiShared {
             extra: AtomicUsize::new(0),
             offline: AtomicBool::new(false),
             margin: AtomicUsize::new(RT_MARGIN),
+            base_margin: AtomicUsize::new(RT_MARGIN),
             stats: AiStats::default(),
             error: Mutex::new(None),
         }
@@ -397,7 +408,9 @@ impl AiShared {
                 self.prime.store(p.prime, Ordering::Relaxed);
                 self.extra.store(p.resampler + p.model, Ordering::Relaxed);
                 self.stats.reset(m.meta.block_seconds());
-                self.margin.store(RT_MARGIN, Ordering::Relaxed);
+                let m0 = initial_margin(m.warm_max_ms());
+                self.base_margin.store(m0, Ordering::Relaxed);
+                self.margin.store(m0, Ordering::Relaxed);
             }
             None => self.stats.reset(0.0),
         }
@@ -432,6 +445,11 @@ impl AiShared {
         let m = (self.margin.load(Ordering::Relaxed) + extra).min(MAX_MARGIN);
         self.margin.store(m, Ordering::Relaxed);
         m
+    }
+
+    /// Margin the active model started with (measured speed only, no callback allowance).
+    pub(crate) fn base_margin(&self) -> usize {
+        self.base_margin.load(Ordering::Relaxed)
     }
 
     /// Current real-time safety margin in 48 kHz samples.
